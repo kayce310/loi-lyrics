@@ -1,0 +1,14 @@
+{
+  "spotify": {
+    "clientId": "",
+    "clientSecret": "",
+    "redirectUri": ""
+  },
+  "lastfm": {
+    "apiKey": "",
+    "username": ""
+  },
+  "audd": {
+    "apiToken": ""
+  }
+}

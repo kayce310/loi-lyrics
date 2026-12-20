@@ -1,0 +1,1349 @@
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  const els = {
+    bg: $('bg'),
+    sourceSelect: $('sourceSelect'),
+    searchBtn: $('searchBtn'),
+    micBtn: $('micBtn'),
+    settingsBtn: $('settingsBtn'),
+    settingsOverlay: $('settingsOverlay'),
+    settingsForm: $('settingsForm'),
+    settingsClose: $('settingsClose'),
+    settingsCancel: $('settingsCancel'),
+    settingsSave: $('settingsSave'),
+    settingsError: $('settingsError'),
+    setAuddToken: $('setAuddToken'),
+    setSpotifyId: $('setSpotifyId'),
+    setLastfmKey: $('setLastfmKey'),
+    setLastfmUser: $('setLastfmUser'),
+    redirectUriHint: $('redirectUriHint'),
+    spotifyStateHint: $('spotifyStateHint'),
+    spotifyConnectedBox: $('spotifyConnectedBox'),
+    spotifySteps: $('spotifySteps'),
+    spotifyConnect: $('spotifyConnect'),
+    spotifyReconnect: $('spotifyReconnect'),
+    spotifyLogout: $('spotifyLogout'),
+    copyRedirect: $('copyRedirect'),
+    configPathHint: $('configPathHint'),
+    micOverlay: $('micOverlay'),
+    micBox: $('micBox'),
+    micTitle: $('micTitle'),
+    micText: $('micText'),
+    micMeter: $('micMeter'),
+    micWave: $('micWave'),
+    micProgress: $('micProgress'),
+    micCountdown: $('micCountdown'),
+    micCancel: $('micCancel'),
+    micRetry: $('micRetry'),
+    micTest: $('micTest'),
+    focusBtn: $('focusBtn'),
+    nowCard: $('nowCard'),
+    coverImg: $('coverImg'),
+    coverFallback: $('coverFallback'),
+    nowBadgeText: $('nowBadgeText'),
+    trackTitle: $('trackTitle'),
+    trackArtist: $('trackArtist'),
+    progressWrap: $('progressWrap'),
+    progressFill: $('progressFill'),
+    posText: $('posText'),
+    durText: $('durText'),
+    recentPanel: $('recentPanel'),
+    recentList: $('recentList'),
+    hintPanel: $('hintPanel'),
+    hintList: $('hintList'),
+    stageSub: $('stageSub'),
+    stageTools: $('stageTools'),
+    offsetDown: $('offsetDown'),
+    offsetUp: $('offsetUp'),
+    offsetLabel: $('offsetLabel'),
+    copyBtn: $('copyBtn'),
+    lyrics: $('lyrics'),
+    providerText: $('providerText'),
+    unpinBtn: $('unpinBtn'),
+    searchOverlay: $('searchOverlay'),
+    searchForm: $('searchForm'),
+    searchInput: $('searchInput'),
+    searchResults: $('searchResults'),
+    toast: $('toast'),
+  };
+
+  const LS = {
+    source: 'loi.source',
+    recent: 'loi.recent',
+    offsets: 'loi.offsets',
+  };
+
+  const state = {
+    source: localStorage.getItem(LS.source) || 'auto',
+    status: null,
+    track: null,
+    liveTrack: null,
+    pinned: null,
+    lyrics: null,
+    lyricsKey: null,
+    lines: [],
+    activeIndex: -1,
+    lastTrackKey: null,
+    basePosition: null,
+    baseAt: 0,
+    playing: false,
+    offset: 0,
+    userScrolledAt: 0,
+    idleRendered: false,
+  };
+
+  /* ------------------------------------------------------------- helpers */
+
+  function fmtTime(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function trackKey(t) {
+    return [t.title || '', t.artist || '', t.album || ''].join('\u0000').toLowerCase();
+  }
+
+  function stripLrc(text) {
+    if (!text) return '';
+    return text
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\[[^\]]*\]/g, '').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  function parseLrc(text) {
+    const out = [];
+    for (const raw of String(text).split(/\r?\n/)) {
+      const stamps = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)];
+      const content = raw.replace(/\[[^\]]*\]/g, '').trim();
+      if (!stamps.length || !content) continue;
+      for (const m of stamps) {
+        const frac = m[3] ? Number((m[3] + '00').slice(0, 3)) / 1000 : 0;
+        out.push({ t: Number(m[1]) * 60 + Number(m[2]) + frac, text: content });
+      }
+    }
+    out.sort((a, b) => a.t - b.t);
+    return out;
+  }
+
+  function currentPosition() {
+    if (state.pinned || state.basePosition == null) return null;
+    return state.basePosition + (state.playing ? (performance.now() - state.baseAt) / 1000 : 0);
+  }
+
+  /* ---------------------------------------------------------------- toast */
+
+  let toastTimer = null;
+
+  function hideToast() {
+    els.toast.hidden = true;
+    els.toast.innerHTML = '';
+  }
+
+  function toast(message, actionLabel, action) {
+    els.toast.innerHTML = '';
+    const text = document.createElement('span');
+    text.textContent = message;
+    els.toast.append(text);
+    if (actionLabel && action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = actionLabel;
+      btn.addEventListener('click', () => {
+        hideToast();
+        action();
+      });
+      els.toast.append(btn);
+    }
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 6000);
+  }
+
+  /* --------------------------------------------------------------- status */
+
+  async function loadStatus() {
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      state.status = await res.json();
+      renderSourceHints();
+      syncSourceOptions();
+    } catch { /* server hiccup - keep going */ }
+  }
+
+  function syncSourceOptions() {
+    const s = state.status;
+    if (!s) return;
+    const opt = (v) => els.sourceSelect.querySelector(`option[value="${v}"]`);
+    if (opt('local')) opt('local').disabled = !s.local;
+    if (opt('spotify')) opt('spotify').disabled = !s.spotifyConfigured;
+    if (opt('lastfm')) opt('lastfm').disabled = !s.lastfmConfigured;
+    const selected = opt(state.source);
+    if (selected && selected.disabled) {
+      state.source = 'auto';
+      els.sourceSelect.value = 'auto';
+      localStorage.setItem(LS.source, 'auto');
+    }
+  }
+
+  function renderSourceHints() {
+    const s = state.status;
+    if (!s) return;
+    const rows = [];
+    rows.push(s.local
+      ? { icon: '🖥️', html: '<b>Máy này</b> tự nhận bài đang phát từ Spotify, YouTube hay bất kỳ app nhạc nào.' }
+      : { icon: '🖥️', html: 'Tự nhận nhạc trên máy chỉ hỗ trợ Windows.' });
+    rows.push(s.auddConfigured
+      ? { icon: '🎙️', html: '<b>Nghe loa đoán bài</b> đã sẵn sàng — bấm nút micro hoặc phím M.' }
+      : { icon: '🎙️', html: '<b>Nghe loa đoán bài</b> cần token AudD. <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
+    if (s.spotifyConfigured && s.spotifyConnected) {
+      rows.push({ icon: '📱', html: '<b>Spotify</b> đã kết nối. <a href="/auth/spotify/logout">Ngắt kết nối</a>' });
+    } else if (s.spotifyConfigured) {
+      rows.push({ icon: '📱', html: '<b>Spotify</b> đã cấu hình. <a href="/auth/spotify">Kết nối Spotify</a>' });
+    } else {
+      rows.push({ icon: '📱', html: '<b>Spotify</b> chưa kết nối. <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
+    }
+    rows.push(s.lastfmConfigured
+      ? { icon: '🎧', html: '<b>Last.fm</b> đã cấu hình để lấy bài từ thiết bị khác.' }
+      : { icon: '🎧', html: '<b>Last.fm</b> chưa cấu hình. <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
+    els.hintPanel.hidden = rows.length === 0;
+    els.hintList.innerHTML = '';
+    for (const row of rows) {
+      const wrap = document.createElement('div');
+      wrap.className = 'hint-row';
+      const icon = document.createElement('span');
+      icon.className = 'hint-icon';
+      icon.textContent = row.icon;
+      const body = document.createElement('div');
+      body.innerHTML = row.html;
+      wrap.append(icon, body);
+      els.hintList.append(wrap);
+    }
+  }
+
+  /* ---------------------------------------------------------------- settings */
+
+  function showSettingsError(message) {
+    els.settingsError.textContent = message;
+    els.settingsError.hidden = !message;
+  }
+
+  function openSettings(focusId) {
+    els.settingsOverlay.hidden = false;
+    els.settingsError.hidden = true;
+    els.settingsForm.reset();
+    fetch('/api/config', { cache: 'no-store' })
+      .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.config) {
+          showSettingsError(data.error || 'Không tải được cài đặt hiện tại.');
+          return;
+        }
+        const c = data.config;
+        const st = data.status || {};
+        els.setAuddToken.value = (c.audd && c.audd.apiToken) || '';
+        els.setSpotifyId.value = (c.spotify && c.spotify.clientId) || '';
+        els.setLastfmKey.value = (c.lastfm && c.lastfm.apiKey) || '';
+        els.setLastfmUser.value = (c.lastfm && c.lastfm.username) || '';
+        els.redirectUriHint.textContent = data.redirectUri || '';
+        if (data.configPath && els.configPathHint) {
+          els.configPathHint.textContent = data.configPath;
+          els.configPathHint.title = data.configPath;
+        }
+        const connected = !!st.spotifyConnected;
+        els.spotifyConnectedBox.hidden = !connected;
+        els.spotifySteps.hidden = connected;
+        els.spotifyStateHint.textContent = (!connected && st.spotifyConfigured)
+          ? 'Đã lưu Client ID. Bấm "Kết nối Spotify" ở trên để đăng nhập và đồng ý.'
+          : '';
+        if (focusId) $(focusId).focus();
+      })
+      .catch(() => showSettingsError('Không tải được cài đặt hiện tại.'));
+  }
+
+  function closeSettings() {
+    els.settingsOverlay.hidden = true;
+    for (const btn of els.settingsForm.querySelectorAll('.field-toggle')) {
+      const input = $(btn.dataset.toggle);
+      if (input) { input.type = 'password'; btn.textContent = 'Hiện'; }
+    }
+  }
+
+  function buildSettingsPayload() {
+    return {
+      audd: { apiToken: els.setAuddToken.value },
+      spotify: { clientId: els.setSpotifyId.value },
+      lastfm: { apiKey: els.setLastfmKey.value, username: els.setLastfmUser.value },
+    };
+  }
+
+  // Saves to /api/config; resolves with true on success, shows the error inline otherwise.
+  function persistSettings() {
+    return fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildSettingsPayload()),
+    })
+      .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok || !data.ok) {
+          showSettingsError(data.error || 'Lưu không thành công.');
+          return false;
+        }
+        state.status = data.status || state.status;
+        renderSourceHints();
+        syncSourceOptions();
+        pollNow();
+        return true;
+      })
+      .catch(() => {
+        showSettingsError('Không lưu được. Kiểm tra app còn đang chạy không.');
+        return false;
+      });
+  }
+
+  function saveSettings(event) {
+    event.preventDefault();
+    showSettingsError('');
+    els.settingsSave.disabled = true;
+    els.settingsSave.textContent = 'Đang lưu…';
+    persistSettings().then((ok) => {
+      els.settingsSave.disabled = false;
+      els.settingsSave.textContent = 'Lưu cài đặt';
+      if (!ok) return;
+      closeSettings();
+      toast('Đã lưu cài đặt');
+    });
+  }
+
+  function connectSpotify() {
+    const clientId = els.setSpotifyId.value.trim();
+    if (!clientId) {
+      showSettingsError('Chưa có Client ID. Làm bước 1 và 2 ở trên, rồi dán Client ID vào ô ở bước 3.');
+      els.setSpotifyId.focus();
+      return;
+    }
+    showSettingsError('');
+    els.spotifyConnect.disabled = true;
+    els.spotifyConnect.textContent = 'Đang lưu Client ID…';
+    persistSettings().then((ok) => {
+      if (ok) {
+        window.location.href = '/auth/spotify';
+        return;
+      }
+      els.spotifyConnect.disabled = false;
+      els.spotifyConnect.textContent = 'Kết nối Spotify →';
+    });
+  }
+
+  function copyRedirectUri() {
+    const text = els.redirectUriHint.textContent || '';
+    const done = () => {
+      els.copyRedirect.textContent = 'Đã chép ✓';
+      setTimeout(() => { els.copyRedirect.textContent = 'Sao chép'; }, 1800);
+    };
+    const fallback = () => {
+      const range = document.createRange();
+      range.selectNodeContents(els.redirectUriHint);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try {
+        if (document.execCommand('copy')) done();
+        else toast('Không chép được tự động — dòng đã được bôi đen, bấm Ctrl+C nhé');
+      } catch {
+        toast('Không chép được tự động — dòng đã được bôi đen, bấm Ctrl+C nhé');
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  /* ----------------------------------------------------------- now playing */
+
+  async function pollNow() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch(`/api/now?source=${encodeURIComponent(state.source)}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('http');
+      const data = await res.json();
+      if (data.sources) {
+        state.status = data.sources;
+        renderSourceHints();
+        syncSourceOptions();
+      }
+      applyTrack(data.track || null);
+    } catch {
+      els.nowBadgeText.textContent = 'Không kết nối được máy chủ';
+    }
+  }
+
+  function applyTrack(track) {
+    if (!track) {
+      state.liveTrack = null;
+      if (state.pinned) return;
+      if (!state.idleRendered) {
+        resetView();
+        renderIdle();
+      }
+      return;
+    }
+
+    const key = trackKey(track);
+    state.liveTrack = track;
+
+    if (state.pinned) {
+      if (key !== state.lastTrackKey) {
+        state.lastTrackKey = key;
+        toast(`Đang phát: ${track.title}`, 'Chuyển', unpin);
+      }
+      return;
+    }
+
+    const changed = key !== state.lastTrackKey;
+    state.lastTrackKey = key;
+    state.track = track;
+    state.idleRendered = false;
+    state.basePosition = typeof track.position === 'number' ? track.position : null;
+    state.baseAt = performance.now();
+    state.playing = !!track.isPlaying;
+
+    if (changed) {
+      addRecent(track);
+      state.offset = loadOffset(track);
+      renderOffset();
+      renderTrack();
+      loadLyrics();
+    } else {
+      renderPlayState();
+    }
+  }
+
+  function resetView() {
+    state.track = null;
+    state.lyrics = null;
+    state.lines = [];
+    state.activeIndex = -1;
+    state.lastTrackKey = null;
+    state.basePosition = null;
+    state.playing = false;
+  }
+
+  function renderIdle() {
+    state.idleRendered = true;
+    els.nowCard.classList.remove('playing');
+    els.nowBadgeText.textContent = 'Đang chờ nhạc…';
+    els.trackTitle.textContent = 'Chưa có bài nào';
+    els.trackArtist.textContent = 'Mở một app nhạc trên máy này, hoặc kết nối Spotify để nghe từ thiết bị khác.';
+    els.coverImg.hidden = true;
+    els.coverImg.removeAttribute('src');
+    els.coverFallback.hidden = false;
+    els.progressWrap.hidden = true;
+    els.bg.classList.remove('has-art');
+    els.stageSub.textContent = '';
+    els.providerText.textContent = '';
+    els.stageTools.hidden = true;
+    els.unpinBtn.hidden = true;
+    document.title = 'Lời';
+
+    els.lyrics.className = 'lyrics';
+    els.lyrics.innerHTML = '';
+    state.lines = [];
+    renderLyricsEmpty({
+      icon: '♪',
+      title: 'Chờ một bài hát…',
+      text: 'Khi bạn phát nhạc, lời bài hát sẽ hiện ở đây. Hoặc tìm một bài bất kỳ bằng nút tìm kiếm.',
+      action: { label: 'Tìm bài hát', run: () => openSearch('') },
+    });
+  }
+
+  function badgeText(t) {
+    if (state.pinned) return 'Đang xem';
+    const bits = [];
+    if (t.source === 'spotify') bits.push('Spotify');
+    else if (t.source === 'lastfm') bits.push('Last.fm');
+    else bits.push(t.app || 'Máy này');
+    if (t.device && t.source === 'spotify') bits.push(t.device);
+    if (!t.isPlaying) bits.push(t.source === 'lastfm' ? 'vừa phát' : 'đã dừng');
+    return bits.join(' • ') || 'Đang phát';
+  }
+
+  function renderTrack() {
+    const t = state.track;
+    if (!t) return;
+    renderPlayState();
+    els.trackTitle.textContent = t.title || 'Không rõ tên bài';
+    els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
+      .filter(Boolean)
+      .join(' • ');
+
+    if (t.art) {
+      els.coverImg.src = t.art;
+      els.coverImg.hidden = false;
+      els.coverFallback.hidden = true;
+      els.bg.style.backgroundImage = `url("${t.art}")`;
+      els.bg.classList.add('has-art');
+    } else {
+      els.coverImg.hidden = true;
+      els.coverImg.removeAttribute('src');
+      els.coverFallback.hidden = false;
+      els.bg.style.backgroundImage = '';
+      els.bg.classList.remove('has-art');
+    }
+
+    document.title = t.title ? `${t.title} • ${t.artist || 'Lời'}` : 'Lời';
+    els.stageSub.textContent = t.title || '';
+    els.unpinBtn.hidden = !state.pinned;
+    updateProgressUI();
+  }
+
+  function renderPlayState() {
+    const t = state.track;
+    if (!t) return;
+    const playing = !!t.isPlaying && !state.pinned;
+    els.nowCard.classList.toggle('playing', playing);
+    els.nowBadgeText.textContent = badgeText(t);
+  }
+
+  /* --------------------------------------------------------------- lyrics */
+
+  function showLyricsSkeleton() {
+    els.lyrics.className = 'lyrics';
+    els.lyrics.innerHTML = '';
+    const widths = [72, 54, 63, 80, 47, 68, 58, 75, 50];
+    for (const w of widths) {
+      const div = document.createElement('div');
+      div.className = 'line skeleton';
+      div.style.width = w + '%';
+      els.lyrics.append(div);
+    }
+  }
+
+  function renderLyricsEmpty({ icon, title, text, action }) {
+    const wrap = document.createElement('div');
+    wrap.className = 'empty';
+    const ic = document.createElement('div');
+    ic.className = 'empty-icon';
+    ic.textContent = icon;
+    const h = document.createElement('h3');
+    h.textContent = title;
+    const p = document.createElement('p');
+    p.textContent = text;
+    wrap.append(ic, h, p);
+    if (action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip-btn';
+      btn.textContent = action.label;
+      btn.addEventListener('click', action.run);
+      wrap.append(btn);
+    }
+    els.lyrics.append(wrap);
+  }
+
+  async function loadLyrics() {
+    const t = state.track;
+    if (!t) return;
+    const key = trackKey(t) + (t.lyricsId ? `#${t.lyricsId}` : '');
+    state.lyricsKey = key;
+    state.lyrics = null;
+    state.lines = [];
+    state.activeIndex = -1;
+    els.providerText.textContent = '';
+    els.stageTools.hidden = true;
+    showLyricsSkeleton();
+
+    const params = new URLSearchParams();
+    if (t.lyricsId) {
+      params.set('id', String(t.lyricsId));
+    } else {
+      params.set('artist', t.artist || '');
+      params.set('title', t.title || '');
+      if (t.album) params.set('album', t.album);
+      if (t.duration) params.set('duration', String(Math.round(t.duration)));
+    }
+
+    try {
+      const res = await fetch('/api/lyrics?' + params.toString());
+      const data = await res.json();
+      if (state.lyricsKey !== key) return;
+      state.lyrics = data && data.found ? data : null;
+      renderLyrics();
+    } catch {
+      if (state.lyricsKey !== key) return;
+      state.lyrics = null;
+      renderLyrics();
+    }
+  }
+
+  function renderLyrics() {
+    els.lyrics.className = 'lyrics';
+    els.lyrics.innerHTML = '';
+    state.lines = [];
+    state.activeIndex = -1;
+    const data = state.lyrics;
+
+    if (!data) {
+      els.stageTools.hidden = true;
+      els.providerText.textContent = '';
+      renderLyricsEmpty({
+        icon: '🔎',
+        title: 'Chưa tìm thấy lời cho bài này',
+        text: 'Có thể bài hiếm lời, hoặc tên bài bị lệch. Thử tìm thủ công với tên khác nhé.',
+        action: {
+          label: 'Tìm bản khác',
+          run: () => openSearch(state.track ? `${state.track.title} ${state.track.artist}`.trim() : ''),
+        },
+      });
+      return;
+    }
+
+    if (data.instrumental) {
+      els.providerText.textContent = data.provider || '';
+      els.stageTools.hidden = true;
+      renderLyricsEmpty({
+        icon: '♪',
+        title: 'Nhạc không lời',
+        text: 'Bài này là instrumental nên không có lời để hiện.',
+        action: null,
+      });
+      return;
+    }
+
+    const lines = data.synced ? parseLrc(data.synced) : [];
+    if (lines.length) {
+      const frag = document.createDocumentFragment();
+      for (const line of lines) {
+        const div = document.createElement('div');
+        div.className = 'line';
+        div.textContent = line.text;
+        div.dataset.time = String(line.t);
+        frag.append(div);
+      }
+      els.lyrics.append(frag);
+      state.lines = [...els.lyrics.children];
+      els.stageTools.hidden = false;
+      els.lyrics.classList.toggle('no-sync', state.pinned || state.basePosition == null);
+      renderOffset();
+      els.lyrics.scrollTop = 0;
+    } else {
+      els.lyrics.classList.add('plain');
+      els.lyrics.textContent = data.plain || stripLrc(data.synced) || 'Không có nội dung lời.';
+      els.stageTools.hidden = true;
+    }
+
+    els.providerText.textContent = data.provider ? `Lời từ ${data.provider}` : '';
+    els.unpinBtn.hidden = !state.pinned;
+  }
+
+  function findActiveLine(time) {
+    const lines = state.lines;
+    let lo = 0;
+    let hi = lines.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const t = Number(lines[mid].dataset.time);
+      if (t <= time + 0.12) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  }
+
+  function scrollLineIntoView(el) {
+    const container = els.lyrics;
+    const target = el.offsetTop - container.clientHeight * 0.38 + el.clientHeight / 2;
+    container.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+  }
+
+  function setActiveLine(idx) {
+    const prev = state.activeIndex;
+    if (prev >= 0 && state.lines[prev]) state.lines[prev].classList.remove('active');
+    state.activeIndex = idx;
+    if (idx < 0 || !state.lines[idx]) return;
+    state.lines[idx].classList.add('active');
+    els.lyrics.classList.remove('no-sync');
+    for (let i = 0; i < state.lines.length; i++) {
+      state.lines[i].classList.toggle('past', i < idx);
+    }
+    if (Date.now() - state.userScrolledAt > 4000) scrollLineIntoView(state.lines[idx]);
+  }
+
+  /* ------------------------------------------------------------- progress */
+
+  function updateProgressUI() {
+    const t = state.track;
+    if (!t || state.pinned || t.position == null || !t.duration) {
+      els.progressWrap.hidden = true;
+      return;
+    }
+    const pos = Math.min(Math.max(currentPosition() ?? 0, 0), t.duration);
+    els.progressWrap.hidden = false;
+    els.progressFill.style.width = ((pos / t.duration) * 100).toFixed(2) + '%';
+    const ps = fmtTime(pos);
+    if (els.posText.textContent !== ps) els.posText.textContent = ps;
+    const ds = fmtTime(t.duration);
+    if (els.durText.textContent !== ds) els.durText.textContent = ds;
+  }
+
+  function tick() {
+    if (!state.pinned && state.lines.length) {
+      const pos = currentPosition();
+      if (pos != null) {
+        const idx = findActiveLine(pos + state.offset);
+        if (idx !== state.activeIndex) setActiveLine(idx);
+      }
+    }
+    updateProgressUI();
+    requestAnimationFrame(tick);
+  }
+
+  /* --------------------------------------------------------------- offset */
+
+  function offsets() {
+    try {
+      return JSON.parse(localStorage.getItem(LS.offsets)) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function loadOffset(t) {
+    const value = offsets()[trackKey(t)];
+    return typeof value === 'number' ? value : 0;
+  }
+
+  function saveOffset(key, value) {
+    const map = offsets();
+    map[key] = value;
+    localStorage.setItem(LS.offsets, JSON.stringify(map));
+  }
+
+  function renderOffset() {
+    els.offsetLabel.textContent = `${state.offset > 0 ? '+' : ''}${state.offset.toFixed(1)}s`;
+  }
+
+  function setOffset(value) {
+    if (!state.lines.length) return;
+    state.offset = Math.round(value * 10) / 10;
+    if (state.track) saveOffset(trackKey(state.track), state.offset);
+    renderOffset();
+    state.activeIndex = -1;
+    els.lyrics.querySelectorAll('.line.active').forEach((el) => el.classList.remove('active'));
+  }
+
+  /* --------------------------------------------------------------- recent */
+
+  function getRecent() {
+    try {
+      return JSON.parse(localStorage.getItem(LS.recent)) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  function addRecent(track) {
+    if (!track.title) return;
+    const item = {
+      title: track.title,
+      artist: track.artist || '',
+      album: track.album || '',
+      duration: track.duration || null,
+      art: track.art || null,
+      lyricsId: track.lyricsId || null,
+      at: Date.now(),
+    };
+    const list = [item, ...getRecent().filter((x) =>
+      (x.title || '').toLowerCase() !== (item.title || '').toLowerCase() ||
+      (x.artist || '').toLowerCase() !== (item.artist || '').toLowerCase()
+    )].slice(0, 8);
+    localStorage.setItem(LS.recent, JSON.stringify(list));
+    renderRecent();
+  }
+
+  function renderRecent() {
+    const list = getRecent();
+    els.recentPanel.hidden = list.length === 0;
+    els.recentList.innerHTML = '';
+    for (const item of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'recent-item';
+      const title = document.createElement('strong');
+      title.textContent = item.title;
+      const sub = document.createElement('span');
+      sub.textContent = item.artist || 'Không rõ nghệ sĩ';
+      btn.append(title, sub);
+      btn.addEventListener('click', () => pinTrack({ ...item, source: 'manual' }));
+      els.recentList.append(btn);
+    }
+  }
+
+  /* ---------------------------------------------------------------- pinning */
+
+  function pinTrack(track) {
+    state.pinned = { ...track, isPlaying: false };
+    state.track = state.pinned;
+    state.basePosition = null;
+    state.lines = [];
+    state.activeIndex = -1;
+    state.offset = loadOffset(track);
+    renderOffset();
+    addRecent(state.pinned);
+    renderTrack();
+    loadLyrics();
+    closeSearch();
+    els.unpinBtn.hidden = false;
+    els.stageSub.textContent = track.title || '';
+  }
+
+  function unpin() {
+    state.pinned = null;
+    els.unpinBtn.hidden = true;
+    const live = state.liveTrack;
+    if (live) {
+      state.track = live;
+      state.lastTrackKey = trackKey(live);
+      state.basePosition = typeof live.position === 'number' ? live.position : null;
+      state.baseAt = performance.now();
+      state.playing = !!live.isPlaying;
+      state.offset = loadOffset(live);
+      renderOffset();
+      renderTrack();
+      loadLyrics();
+    } else {
+      state.track = null;
+      state.lastTrackKey = null;
+      resetView();
+      renderIdle();
+    }
+  }
+
+  /* --------------------------------------------------------------- search */
+
+  let searchSeq = 0;
+
+  function openSearch(prefill = '') {
+    els.searchOverlay.hidden = false;
+    els.searchInput.value = prefill;
+    els.searchInput.focus();
+    els.searchInput.select();
+    if (prefill.trim()) runSearch(prefill);
+  }
+
+  function closeSearch() {
+    els.searchOverlay.hidden = true;
+    els.searchResults.innerHTML = '';
+  }
+
+  async function runSearch(query) {
+    const q = (query || '').trim();
+    if (!q) return;
+    const seq = ++searchSeq;
+    els.searchResults.innerHTML = '<div class="results-note">Đang tìm…</div>';
+    try {
+      const res = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const data = await res.json();
+      if (seq !== searchSeq) return;
+      renderResults(data.results || []);
+    } catch {
+      if (seq !== searchSeq) return;
+      els.searchResults.innerHTML = '<div class="results-note">Không tìm được. Kiểm tra kết nối mạng.</div>';
+    }
+  }
+
+  function renderResults(results) {
+    els.searchResults.innerHTML = '';
+    if (!results.length) {
+      els.searchResults.innerHTML = '<div class="results-note">Không có kết quả. Thử tên khác xem sao.</div>';
+      return;
+    }
+    for (const r of results) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'result';
+
+      const main = document.createElement('div');
+      main.className = 'result-main';
+      const title = document.createElement('div');
+      title.className = 'result-title';
+      title.textContent = r.track || 'Không rõ tên';
+      const sub = document.createElement('div');
+      sub.className = 'result-sub';
+      sub.textContent = [r.artist, r.album].filter(Boolean).join(' • ');
+      main.append(title, sub);
+
+      const meta = document.createElement('div');
+      meta.className = 'result-meta';
+      if (r.synced) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'có sync';
+        meta.append(badge);
+      }
+      if (r.instrumental) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'instrumental';
+        meta.append(badge);
+      }
+      if (r.duration) {
+        const time = document.createElement('span');
+        time.className = 'result-time';
+        time.textContent = fmtTime(r.duration);
+        meta.append(time);
+      }
+
+      btn.append(main, meta);
+      btn.addEventListener('click', () =>
+        pinTrack({
+          title: r.track,
+          artist: r.artist,
+          album: r.album,
+          duration: r.duration,
+          lyricsId: r.id,
+          source: 'manual',
+        })
+      );
+      els.searchResults.append(btn);
+    }
+  }
+
+  /* ------------------------------------------------------------------- mic */
+
+  const RECORD_MS = 8000;
+  const mic = {
+    stream: null, ctx: null, source: null, processor: null, mute: null,
+    chunks: [], timer: null, ticker: null, deadline: 0, levels: [], seq: 0,
+  };
+  let micState = '';
+
+  function initWave() {
+    els.micWave.innerHTML = '';
+    for (let i = 0; i < 24; i++) els.micWave.append(document.createElement('i'));
+  }
+
+  function setMicState(mode, message) {
+    micState = mode;
+    els.micBox.dataset.state = mode;
+    const titles = {
+      setup: 'Cần cấu hình AudD',
+      requesting: 'Xin quyền micro…',
+      recording: 'Đang nghe…',
+      recognizing: 'Đang đoán bài…',
+      testing: 'Đang thử micro…',
+      'mic-ok': 'Micro hoạt động tốt',
+      match: 'Nghe ra rồi!',
+      nomatch: 'Không nhận ra bài này',
+      error: 'Có gì đó không ổn',
+    };
+    const texts = {
+      setup: 'Chưa có token AudD. Bấm nút bánh răng (Cài đặt) để dán token, hoặc bấm Thử micro để cấp quyền và kiểm tra micro ngay.',
+      requesting: 'Bấm "Cho phép" nếu trình duyệt hỏi quyền micro.',
+      recording: 'Để loa phát gần micro (hoặc ngân nga giai điệu). Khoảng 8 giây thôi.',
+      recognizing: 'Đang so khớp đoạn âm thanh với cơ sở dữ liệu…',
+      testing: 'Nói gì đó hoặc bật nhạc gần máy để xem mức âm lượng.',
+      'mic-ok': 'Micro đã hoạt động. Chỉ cần token AudD trong config.json là có thể nghe loa đoán bài.',
+      match: '',
+      nomatch: 'Thử lại với âm thanh to, rõ hơn, hoặc để micro gần loa hơn.',
+      error: '',
+    };
+    els.micTitle.textContent = titles[mode] || '';
+    els.micText.textContent = message || texts[mode] || '';
+    els.micMeter.hidden = !['recording', 'recognizing', 'testing'].includes(mode);
+    els.micRetry.hidden = !(mode === 'nomatch' || mode === 'error');
+    els.micTest.hidden = !(mode === 'setup' || mode === 'mic-ok');
+    els.micCancel.textContent = mode === 'recording' || mode === 'testing' ? 'Huỷ' : 'Đóng';
+  }
+
+  function openMic() {
+    if (!els.micOverlay.hidden) return;
+    els.micOverlay.hidden = false;
+    if (state.status && state.status.auddConfigured === false) {
+      setMicState('setup');
+      return;
+    }
+    startRecording();
+  }
+
+  function stopCapture() {
+    clearTimeout(mic.timer);
+    clearInterval(mic.ticker);
+    mic.timer = mic.ticker = null;
+    try { if (mic.processor) mic.processor.disconnect(); } catch { /* ignore */ }
+    try { if (mic.source) mic.source.disconnect(); } catch { /* ignore */ }
+    try { if (mic.mute) mic.mute.disconnect(); } catch { /* ignore */ }
+    const ctx = mic.ctx;
+    mic.ctx = null;
+    mic.processor = mic.source = mic.mute = null;
+    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+    if (mic.stream) mic.stream.getTracks().forEach((t) => t.stop());
+    mic.stream = null;
+  }
+
+  function closeMic() {
+    stopCapture();
+    mic.seq++;
+    els.micOverlay.hidden = true;
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicState('error', 'Trình duyệt này không hỗ trợ micro.');
+      return;
+    }
+    setMicState('requesting');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (err) {
+      setMicState('error', err && err.name === 'NotAllowedError'
+        ? 'Bạn chưa cho phép dùng micro. Cấp quyền micro cho trang này rồi thử lại.'
+        : 'Không mở được micro trên thiết bị này.');
+      return;
+    }
+    if (els.micOverlay.hidden) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    mic.stream = stream;
+    mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    mic.source = mic.ctx.createMediaStreamSource(stream);
+    mic.processor = mic.ctx.createScriptProcessor(4096, 1, 1);
+    mic.mute = mic.ctx.createGain();
+    mic.mute.gain.value = 0;
+    mic.chunks = [];
+    mic.levels = new Array(24).fill(0);
+    mic.processor.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      mic.chunks.push(new Float32Array(data));
+      updateLevels(rms(data));
+    };
+    mic.source.connect(mic.processor);
+    mic.processor.connect(mic.mute);
+    mic.mute.connect(mic.ctx.destination);
+    mic.deadline = performance.now() + RECORD_MS;
+    mic.durationMs = RECORD_MS;
+    setMicState('recording');
+    updateCountdown();
+    mic.timer = setTimeout(finishRecording, RECORD_MS);
+    mic.ticker = setInterval(updateCountdown, 100);
+  }
+
+  function rms(data) {
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    return Math.sqrt(sum / data.length);
+  }
+
+  function updateLevels(level) {
+    mic.levels.push(Math.min(1, level * 7));
+    mic.levels.shift();
+    const bars = els.micWave.children;
+    for (let i = 0; i < bars.length; i++) {
+      bars[i].style.transform = `scaleY(${(0.08 + (mic.levels[i] || 0) * 0.92).toFixed(3)})`;
+    }
+  }
+
+  function updateCountdown() {
+    const left = Math.max(0, (mic.deadline - performance.now()) / 1000);
+    const total = mic.durationMs || RECORD_MS;
+    els.micCountdown.textContent = `${left.toFixed(1)}s`;
+    els.micProgress.style.width = `${Math.min(100, 100 - (left * 1000) / total)}%`;
+  }
+
+  async function testMic() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicState('error', 'Trình duyệt này không hỗ trợ micro.');
+      return;
+    }
+    setMicState('requesting');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      setMicState('error', err && err.name === 'NotAllowedError'
+        ? 'Quyền micro đang bị từ chối. Bấm biểu tượng cạnh thanh địa chỉ → Microphone → Cho phép, rồi thử lại.'
+        : 'Không mở được micro trên thiết bị này.');
+      return;
+    }
+    if (els.micOverlay.hidden) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    mic.stream = stream;
+    mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    mic.source = mic.ctx.createMediaStreamSource(stream);
+    mic.processor = mic.ctx.createScriptProcessor(4096, 1, 1);
+    mic.mute = mic.ctx.createGain();
+    mic.mute.gain.value = 0;
+    mic.levels = new Array(24).fill(0);
+    mic.processor.onaudioprocess = (e) => updateLevels(rms(e.inputBuffer.getChannelData(0)));
+    mic.source.connect(mic.processor);
+    mic.processor.connect(mic.mute);
+    mic.mute.connect(mic.ctx.destination);
+    setMicState('testing');
+    const seq = ++mic.seq;
+    mic.deadline = performance.now() + 4000;
+    mic.durationMs = 4000;
+    updateCountdown();
+    mic.ticker = setInterval(updateCountdown, 100);
+    mic.timer = setTimeout(() => {
+      if (seq !== mic.seq) return;
+      stopCapture();
+      setMicState('mic-ok');
+    }, 4000);
+  }
+
+  function encodeWav(chunks, sampleRate) {
+    const length = chunks.reduce((n, c) => n + c.length, 0);
+    const buffer = new ArrayBuffer(44 + length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (offset, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, length * 2, true);
+    let offset = 44;
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length; i++) {
+        const s = Math.max(-1, Math.min(1, chunk[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Blob([view], { type: 'audio/wav' });
+  }
+
+  async function finishRecording() {
+    if (!mic.ctx) return;
+    const sampleRate = mic.ctx.sampleRate;
+    const chunks = mic.chunks;
+    mic.chunks = [];
+    stopCapture();
+    if (!chunks.length) {
+      setMicState('error', 'Không thu được âm thanh. Thử lại nhé.');
+      return;
+    }
+    const seq = ++mic.seq;
+    setMicState('recognizing');
+    try {
+      const res = await fetch('/api/recognize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: encodeWav(chunks, sampleRate),
+      });
+      const data = await res.json();
+      if (seq !== mic.seq || els.micOverlay.hidden) return;
+      if (data.error === 'not-configured') return setMicState('setup');
+      if (!data.ok) return setMicState('error', data.message || 'Không nhận diện được. Thử lại nhé.');
+      if (!data.match) return setMicState('nomatch');
+      setMicState('match', `${data.match.title} — ${data.match.artist}`);
+      pinTrack({ ...data.match, source: 'mic' });
+      setTimeout(() => {
+        if (seq === mic.seq) closeMic();
+      }, 900);
+    } catch {
+      if (seq !== mic.seq) return;
+      setMicState('error', 'Không gửi được đoạn ghi âm. Kiểm tra kết nối rồi thử lại.');
+    }
+  }
+
+  /* --------------------------------------------------------------- actions */
+
+  async function copyLyrics() {
+    let text = '';
+    if (state.lyrics) text = state.lyrics.plain || stripLrc(state.lyrics.synced);
+    if (!text) {
+      toast('Chưa có lời để sao chép');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Đã sao chép lời bài hát');
+    } catch {
+      toast('Trình duyệt không cho phép sao chép');
+    }
+  }
+
+  function toggleFocus() {
+    const on = document.body.classList.toggle('focus');
+    els.focusBtn.title = on ? 'Thoát chế độ tập trung (F)' : 'Chế độ tập trung (F)';
+  }
+
+  /* ---------------------------------------------------------------- events */
+
+  function bindEvents() {
+    els.searchBtn.addEventListener('click', () => openSearch(''));
+    els.micBtn.addEventListener('click', openMic);
+    els.micCancel.addEventListener('click', closeMic);
+    els.micRetry.addEventListener('click', startRecording);
+    els.micTest.addEventListener('click', testMic);
+    els.micOverlay.addEventListener('mousedown', (e) => {
+      if (e.target === els.micOverlay) closeMic();
+    });
+
+    els.settingsBtn.addEventListener('click', () => openSettings());
+    els.settingsClose.addEventListener('click', closeSettings);
+    els.settingsCancel.addEventListener('click', closeSettings);
+    els.settingsForm.addEventListener('submit', saveSettings);
+    els.spotifyConnect.addEventListener('click', connectSpotify);
+    els.spotifyReconnect.addEventListener('click', () => { window.location.href = '/auth/spotify'; });
+    els.spotifyLogout.addEventListener('click', () => { window.location.href = '/auth/spotify/logout'; });
+    els.copyRedirect.addEventListener('click', copyRedirectUri);
+    els.settingsOverlay.addEventListener('mousedown', (e) => {
+      if (e.target === els.settingsOverlay) closeSettings();
+    });
+    els.settingsForm.addEventListener('click', (e) => {
+      const btn = e.target.closest('.field-toggle');
+      if (!btn) return;
+      const input = $(btn.dataset.toggle);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+    els.hintList.addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-settings]')) openSettings();
+    });
+    els.focusBtn.addEventListener('click', toggleFocus);
+    els.offsetDown.addEventListener('click', () => setOffset(state.offset - 0.5));
+    els.offsetUp.addEventListener('click', () => setOffset(state.offset + 0.5));
+    els.copyBtn.addEventListener('click', copyLyrics);
+    els.unpinBtn.addEventListener('click', unpin);
+
+    els.sourceSelect.addEventListener('change', () => {
+      state.source = els.sourceSelect.value;
+      localStorage.setItem(LS.source, state.source);
+      state.lastTrackKey = null;
+      pollNow();
+    });
+
+    els.searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runSearch(els.searchInput.value);
+    });
+
+    els.searchOverlay.addEventListener('mousedown', (e) => {
+      if (e.target === els.searchOverlay) closeSearch();
+    });
+
+    els.coverImg.addEventListener('error', () => {
+      els.coverImg.hidden = true;
+      els.coverFallback.hidden = false;
+      els.bg.classList.remove('has-art');
+    });
+
+    for (const ev of ['wheel', 'touchmove', 'pointerdown']) {
+      els.lyrics.addEventListener(ev, () => { state.userScrolledAt = Date.now(); }, { passive: true });
+    }
+    els.lyrics.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
+        state.userScrolledAt = Date.now();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const el = document.activeElement;
+      const typing = el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearch('');
+        return;
+      }
+      if (typing) {
+        if (e.key === 'Escape') {
+          if (!els.settingsOverlay.hidden) closeSettings();
+          else if (!els.micOverlay.hidden) closeMic();
+          else if (!els.searchOverlay.hidden) closeSearch();
+          el.blur();
+        }
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        openSearch('');
+      } else if (e.key.toLowerCase() === 'm') {
+        openMic();
+      } else if (e.key.toLowerCase() === 'f') {
+        toggleFocus();
+      } else if (e.key === 'Escape') {
+        if (!els.settingsOverlay.hidden) closeSettings();
+        else if (!els.micOverlay.hidden) closeMic();
+        else if (!els.searchOverlay.hidden) closeSearch();
+        else if (document.body.classList.contains('focus')) toggleFocus();
+      } else if (e.key === '[') {
+        setOffset(state.offset - 0.5);
+      } else if (e.key === ']') {
+        setOffset(state.offset + 0.5);
+      } else if (e.key.toLowerCase() === 'c') {
+        copyLyrics();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) pollNow();
+    });
+  }
+
+  /* ------------------------------------------------------------------ init */
+
+  function handleSpotifyQuery() {
+    const params = new URLSearchParams(location.search);
+    const sp = params.get('spotify');
+    if (!sp) return;
+    const messages = {
+      connected: 'Đã kết nối Spotify 🎉 Giờ chỉ cần phát nhạc trên điện thoại hoặc máy khác.',
+      denied: 'Bạn đã huỷ kết nối Spotify',
+      error: 'Kết nối Spotify thất bại — kiểm tra lại Client ID và Redirect URI đã thêm đúng chưa.',
+      disconnected: 'Đã ngắt kết nối Spotify',
+      'no-setup': 'Chưa có Client ID Spotify — bấm bánh răng (Cài đặt) để kết nối nhé.',
+    };
+    if (messages[sp]) toast(messages[sp]);
+    history.replaceState(null, '', location.pathname);
+    loadStatus();
+    pollNow();
+  }
+
+  function init() {
+    els.sourceSelect.value = state.source;
+    initWave();
+    bindEvents();
+    renderRecent();
+    renderIdle();
+    handleSpotifyQuery();
+    loadStatus();
+    pollNow();
+    setInterval(pollNow, 5000);
+    requestAnimationFrame(tick);
+  }
+
+  init();
+})();

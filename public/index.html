@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090d">
+  <title>Lời</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♪</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="bg" id="bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Lời - trang chủ">
+      <span class="brand-mark">♪</span>
+      <span class="brand-name">Lời</span>
+    </a>
+    <div class="top-actions">
+      <label class="select-wrap">
+        <span class="sr-only">Nguồn nhạc</span>
+        <select id="sourceSelect" class="select">
+          <option value="auto">Tự động</option>
+          <option value="local">Máy này</option>
+          <option value="spotify">Spotify</option>
+          <option value="lastfm">Last.fm</option>
+        </select>
+      </label>
+      <button id="micBtn" class="icon-btn" title="Nghe và đoán bài (M)" aria-label="Nghe và đoán bài">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"></path></svg>
+      </button>
+      <button id="searchBtn" class="icon-btn" title="Tìm bài hát (Ctrl K)" aria-label="Tìm bài hát">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      </button>
+      <button id="settingsBtn" class="icon-btn" title="Cài đặt" aria-label="Cài đặt">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.95 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.95a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01A1.7 1.7 0 0 0 10.1 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01c.25.6.82 1.01 1.47 1.02H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"></path></svg>
+      </button>
+      <button id="focusBtn" class="icon-btn" title="Chế độ tập trung (F)" aria-label="Chế độ tập trung">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="side">
+      <section class="now-card" id="nowCard">
+        <div class="cover-wrap">
+          <div class="disc" id="disc" aria-hidden="true"></div>
+          <div class="cover" id="coverBox">
+            <img id="coverImg" alt="" hidden>
+            <div class="cover-fallback" id="coverFallback" aria-hidden="true">♪</div>
+          </div>
+        </div>
+        <div class="now-info">
+          <div class="now-badge" id="nowBadge">
+            <span class="dot" id="nowDot"></span>
+            <span id="nowBadgeText">Đang chờ nhạc…</span>
+          </div>
+          <h1 id="trackTitle" class="track-title">Chưa có bài nào</h1>
+          <p id="trackArtist" class="track-artist">Mở một app nhạc trên máy này, hoặc kết nối Spotify để nghe từ thiết bị khác.</p>
+
+          <div class="progress" id="progressWrap" hidden>
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+            <div class="progress-time"><span id="posText">0:00</span><span id="durText">0:00</span></div>
+          </div>
+
+          <div class="eq" id="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </div>
+      </section>
+
+      <section class="panel" id="recentPanel" hidden>
+        <h2 class="panel-title">Gần đây</h2>
+        <div id="recentList" class="recent"></div>
+      </section>
+
+      <section class="panel hint-panel" id="hintPanel" hidden>
+        <h2 class="panel-title">Nguồn nhạc</h2>
+        <div id="hintList" class="hint-list"></div>
+      </section>
+    </aside>
+
+    <section class="stage" id="stage">
+      <div class="stage-head">
+        <div class="stage-title">
+          <span id="stageTitle">Lời bài hát</span>
+          <span class="stage-sub" id="stageSub"></span>
+        </div>
+        <div class="stage-tools" id="stageTools" hidden>
+          <button id="offsetDown" class="chip-btn" title="Lời hiện sớm hơn 0.5s (phím [)">−0.5s</button>
+          <span id="offsetLabel" class="chip-label">0.0s</span>
+          <button id="offsetUp" class="chip-btn" title="Lời hiện muộn hơn 0.5s (phím ])">+0.5s</button>
+          <button id="copyBtn" class="chip-btn" title="Sao chép lời (phím C)">Sao chép</button>
+        </div>
+      </div>
+      <div id="lyrics" class="lyrics" tabindex="0" aria-live="polite"></div>
+      <div class="stage-foot">
+        <span id="providerText" class="provider"></span>
+        <button id="unpinBtn" class="link-btn" hidden>← Quay lại bài đang phát</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="search-overlay" id="searchOverlay" hidden>
+    <div class="search-box" role="dialog" aria-modal="true" aria-label="Tìm bài hát">
+      <form id="searchForm" class="search-form">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+        <input id="searchInput" type="search" placeholder="Tên bài hát, nghệ sĩ…" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn">Tìm</button>
+      </form>
+      <div id="searchResults" class="results"></div>
+    </div>
+  </div>
+
+  <div class="settings-overlay" id="settingsOverlay" hidden>
+    <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="settings-head">
+        <div>
+          <h2 id="settingsTitle">Cài đặt kết nối</h2>
+          <p>Làm một lần là xong. Thông tin chỉ lưu trên máy bạn (<code id="configPathHint" title="config.json">config.json</code>).</p>
+        </div>
+        <button id="settingsClose" class="icon-btn" type="button" aria-label="Đóng cài đặt">✕</button>
+      </div>
+
+      <form id="settingsForm" class="settings-body" autocomplete="off">
+        <section class="settings-section">
+          <div class="settings-sec-head">
+            <span class="settings-icon">📱</span>
+            <div>
+              <h3>Nghe nhạc từ điện thoại, máy khác <span class="sec-note">— qua Spotify</span></h3>
+              <p>App không đọc được phiên đăng nhập Spotify sẵn có trong trình duyệt: Spotify yêu cầu mỗi app tự đăng ký một Client ID miễn phí. Làm 1 lần theo 3 bước dưới đây.</p>
+            </div>
+          </div>
+
+          <div class="connect-box" id="spotifyConnectedBox" hidden>
+            <span class="status-pill ok">✓ Đã kết nối Spotify</span>
+            <span class="connect-sub">Bài đang phát trên bất kỳ thiết bị nào của tài khoản bạn sẽ tự hiện lời.</span>
+            <div class="connect-actions">
+              <button id="spotifyReconnect" class="chip-btn" type="button">Kết nối lại</button>
+              <button id="spotifyLogout" class="chip-btn" type="button">Ngắt kết nối</button>
+            </div>
+          </div>
+
+          <ol class="steps" id="spotifySteps">
+            <li>
+              <div class="step-title">Mở trang tạo app Spotify và đăng nhập</div>
+              <a class="step-link" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Mở developer.spotify.com ↗</a>
+              <div class="step-sub">Bấm <b>Create app</b>, đặt tên gì cũng được (ví dụ “Lời”). Ở câu hỏi <b>Which API/SDKs are you planning to use?</b> chọn <b>Web API</b>.</div>
+            </li>
+            <li>
+              <div class="step-title">Dán dòng này vào ô <b>Redirect URI</b> rồi bấm <b>Add</b></div>
+              <div class="copy-row">
+                <code id="redirectUriHint"></code>
+                <button id="copyRedirect" class="chip-btn" type="button">Sao chép</button>
+              </div>
+              <div class="step-sub">Cuộn xuống cuối trang bấm <b>Save</b>.</div>
+            </li>
+            <li>
+              <div class="step-title">Dán <b>Client ID</b> của app vào đây rồi bấm nút Kết nối</div>
+              <input id="setSpotifyId" type="text" placeholder="Client ID (ở trang app Spotify vừa tạo)" autocomplete="off" spellcheck="false">
+              <button id="spotifyConnect" class="btn-connect" type="button">Kết nối Spotify →</button>
+              <div class="step-sub">Trang Spotify sẽ hỏi bạn có đồng ý cho app xem bài đang phát không — bấm <b>Agree</b>. App tự quay về đây và báo đã kết nối.</div>
+              <div class="field-hint" id="spotifyStateHint"></div>
+            </li>
+          </ol>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-sec-head">
+            <span class="settings-icon">🎙️</span>
+            <div>
+              <h3>Nghe loa rồi đoán bài <span class="sec-note">— cho mọi thứ phát ra loa</span></h3>
+              <p>Bật micro, để loa phát gần máy 8 giây, app đoán ra bài và hiện lời. Dùng dịch vụ nhận diện AudD.</p>
+            </div>
+          </div>
+          <ol class="steps">
+            <li>
+              <div class="step-title">Lấy token AudD</div>
+              <a class="step-link" href="https://dashboard.audd.io/" target="_blank" rel="noopener">Mở dashboard.audd.io ↗</a>
+              <div class="step-sub">Đăng ký tài khoản (có bản dùng thử), sao chép <b>API token</b>.</div>
+            </li>
+            <li>
+              <div class="step-title">Dán token vào đây rồi bấm <b>Lưu cài đặt</b></div>
+              <div class="field-input">
+                <input id="setAuddToken" type="password" placeholder="Dán token vào đây" autocomplete="new-password" spellcheck="false">
+                <button class="field-toggle" type="button" data-toggle="setAuddToken">Hiện</button>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-sec-head">
+            <span class="settings-icon">🎧</span>
+            <div>
+              <h3>Last.fm <span class="sec-note">— thay thế nếu bạn dùng Last.fm</span></h3>
+              <p>Nếu điện thoại của bạn scrobble lên Last.fm, app lấy được bài đang phát từ đó.</p>
+            </div>
+          </div>
+          <ol class="steps">
+            <li>
+              <div class="step-title">Lấy API key</div>
+              <a class="step-link" href="https://www.last.fm/api/account/create" target="_blank" rel="noopener">Mở last.fm/api ↗</a>
+              <div class="step-sub">Điền tên app bất kỳ rồi bấm <b>Submit</b> để nhận API key.</div>
+            </li>
+            <li>
+              <div class="step-title">Dán API key và username Last.fm của bạn</div>
+              <div class="field-input">
+                <input id="setLastfmKey" type="password" placeholder="API key" autocomplete="new-password" spellcheck="false">
+                <button class="field-toggle" type="button" data-toggle="setLastfmKey">Hiện</button>
+              </div>
+              <input id="setLastfmUser" type="text" placeholder="Username (last.fm/user/…)" autocomplete="off" spellcheck="false">
+              <div class="step-sub">Bấm <b>Lưu cài đặt</b> bên dưới.</div>
+            </li>
+          </ol>
+        </section>
+
+        <div class="settings-error" id="settingsError" hidden></div>
+
+        <div class="settings-foot">
+          <button id="settingsCancel" class="chip-btn" type="button">Đóng</button>
+          <button id="settingsSave" class="chip-btn chip-primary" type="submit">Lưu cài đặt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="mic-overlay" id="micOverlay" hidden>
+    <div class="mic-box" id="micBox" role="dialog" aria-modal="true" aria-label="Nghe và đoán bài" data-state="setup">
+      <div class="mic-visual" aria-hidden="true">
+        <div class="mic-rings"><i></i><i></i><i></i></div>
+        <div class="mic-badge">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"></path></svg>
+        </div>
+      </div>
+      <h2 id="micTitle" class="mic-title">Cần cấu hình AudD</h2>
+      <p id="micText" class="mic-text"></p>
+      <div class="mic-meter" id="micMeter" hidden>
+        <div class="mic-wave" id="micWave" aria-hidden="true"></div>
+        <div class="mic-progress"><div class="mic-progress-fill" id="micProgress"></div></div>
+        <div class="mic-count" id="micCountdown">8.0s</div>
+      </div>
+      <div class="mic-actions">
+        <button id="micCancel" class="chip-btn" type="button">Đóng</button>
+        <button id="micTest" class="chip-btn chip-primary" type="button" hidden>Thử micro</button>
+        <button id="micRetry" class="chip-btn chip-primary" type="button" hidden>Thử lại</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

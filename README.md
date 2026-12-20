@@ -1,0 +1,155 @@
+# Lời — biết bài đang nghe, hiện lời ngay
+
+<p align="center">
+  <img src="docs/icon.png" width="96" alt="Lời icon">
+</p>
+
+**Lời** là một ứng dụng Windows nhỏ gọn, mã nguồn mở: tự nhận bài bạn đang phát (trên máy này hoặc trên điện thoại / máy khác), tìm lời nhanh và hiển thị thật đẹp — có lời đồng bộ tô sáng từng câu theo nhạc.
+
+Không tài khoản, không quảng cáo, không theo dõi. Chạy hoàn toàn trên máy bạn.
+
+![Giao diện Lời](docs/screenshot.png)
+
+## Tính năng
+
+- **Tự nhận bài đang phát trên Windows** — Spotify, YouTube, Apple Music, VLC, trình duyệt… bất kỳ app nào có media session.
+- **Nghe nhạc từ điện thoại / máy khác** — kết nối Spotify (qua Web API) hoặc Last.fm để lấy bài đang phát trên thiết bị khác.
+- **Nghe loa rồi đoán bài** — bật micro, để loa phát gần máy 8 giây, app nhận diện (AudD) rồi tự tải lời.
+- **Lời đồng bộ (synced lyrics)** tự cuộn và tô sáng đúng câu đang hát, lấy từ [LRCLIB](https://lrclib.net); có fallback lyrics.ovh.
+- **Hiểu tiêu đề YouTube** đa ngôn ngữ: bỏ rác `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. ...`, tách `Ca sĩ - Bài hát`, `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`, kênh hãng đĩa…
+- **Không hiện bừa**: nếu không đủ chắc chắn đúng bài, app báo "chưa tìm thấy lời" và cho bạn tự tìm bản khác, thay vì hiện lời bài khác.
+- **Chỉnh độ lệch lời** ±0.5 giây, nhớ riêng cho từng bài; **tìm bài thủ công**; lịch sử gần đây; ảnh bìa làm nền mờ; chế độ tập trung toàn màn hình.
+- **Cài đặt ngay trong app** (bánh răng): kết nối Spotify / AudD / Last.fm theo từng bước, có nút sao chép Redirect URI. Cấu hình lưu trong `config.json` trên máy bạn; riêng bản `.exe` lưu ở `%APPDATA%\Loi\config.json`.
+
+## Tải và chạy (Windows)
+
+### Cách 1: dùng bản dựng sẵn
+
+1. Vào mục **Releases** của repo, tải `Loi.exe`.
+2. Nhấp đúp để chạy. App mở trong một cửa sổ riêng (dùng Edge/Chrome ở chế độ app), không cần cài đặt.
+3. Lần đầu chạy, Windows SmartScreen có thể hỏi vì file chưa ký số — bấm **More info → Run anyway**. (Bạn cũng có thể tự dựng từ mã nguồn bên dưới.)
+
+Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:startup`, rồi kéo lối tắt của `Loi.exe` vào thư mục vừa mở.
+
+Yêu cầu: Windows 10/11. Không cần cài Python khi dùng bản `.exe`.
+
+### Cách 2: chạy từ mã nguồn
+
+Yêu cầu Python 3.9+ (không cần thư viện ngoài):
+
+```bat
+python server.py
+```
+
+hoặc nhấp đúp `start.bat` để tự mở cửa sổ app. Truy cập http://127.0.0.1:4783
+
+> Cổng mặc định là 4783. Nếu bận, app tự thử cổng kế tiếp. Đổi bằng biến môi trường `PORT`.
+
+## Cài đặt kết nối (không bắt buộc)
+
+Bấm nút **bánh răng** ở góc trên bên phải để mở **Cài đặt kết nối**. Mỗi mục có hướng dẫn từng bước ngay trong hộp thoại:
+
+- **Nghe nhạc từ điện thoại / máy khác (Spotify)** — làm 1 lần theo 3 bước: tạo app miễn phí trên [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) (chọn Web API), dán Redirect URI mà app hiển thị (có nút Sao chép), dán Client ID rồi bấm **Kết nối Spotify →** và bấm **Agree** trên trang Spotify. Không cần Client Secret (dùng PKCE).
+- **Nghe loa rồi đoán bài (AudD)** — mở [dashboard.audd.io](https://dashboard.audd.io/) lấy token (có bản dùng thử), dán vào rồi Lưu.
+- **Last.fm** — API key lấy từ [last.fm/api](https://www.last.fm/api/account/create) + username.
+
+> Vì sao không chỉ cần đăng nhập Spotify trên web? Spotify không cho app khác đọc phiên đăng nhập trong trình duyệt — mỗi app phải có Client ID riêng. App đã rút gọn tối đa: chỉ dán 1 ô Client ID, mọi thứ còn lại tự làm.
+
+Vẫn có thể cấu hình bằng file: sao chép `config.example.json` thành `config.json`. Biến môi trường `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `AUDD_API_TOKEN`, `LASTFM_API_KEY`, `LASTFM_USERNAME` được ưu tiên hơn file.
+
+## Nghe loa và đoán bài (micro)
+
+Dùng khi bài hát phát từ nơi không có media session: loa điện thoại, đĩa than, radio…
+
+1. Vào **Cài đặt** (bánh răng) → dán token AudD → Lưu.
+2. Bấm nút micro (hoặc phím `M`), cho phép quyền micro.
+3. Để loa phát gần máy trong 8 giây. Nếu nhận ra bài, lời sẽ tự hiện.
+4. Không có token vẫn bấm **Thử micro** trong hộp thoại để cấp quyền và kiểm tra micro.
+
+Quyền micro chỉ được trình duyệt hỏi một lần cho mỗi lần chạy app. Đoạn ghi âm 8 giây được gửi lên AudD để nhận diện và không được lưu lại trên máy bạn.
+
+## Phím tắt
+
+| Phím | Tác dụng |
+| --- | --- |
+| `/` hoặc `Ctrl+K` | Tìm bài hát |
+| `M` | Nghe và đoán bài bằng micro |
+| `F` | Bật/tắt chế độ tập trung |
+| `[` / `]` | Lời hiện sớm/muộn hơn 0.5 giây |
+| `C` | Sao chép lời |
+| `Esc` | Đóng hộp thoại / thoát chế độ tập trung |
+
+## Mẹo
+
+- Không thấy bài đang phát? Mở app nhạc và bấm phát — nhiều app chỉ đăng ký media session khi đang phát.
+- Lời bị lệch? Dùng `[` `]` để chỉnh; độ lệch được nhớ cho từng bài.
+- Không tìm thấy lời? Bấm **Tìm bản khác** và thử tên bài không dấu hoặc tên tiếng Anh. Một số bài hiếm không có trong LRCLIB/lyrics.ovh thì app sẽ báo chưa tìm thấy thay vì đoán bừa.
+- Đổi cổng thì nhớ cập nhật Redirect URI trong Spotify Dashboard cho khớp (Cài đặt luôn hiển thị đúng URI hiện tại để sao chép).
+
+## Dựng bản `.exe`
+
+Yêu cầu Python 3.9+ và PyInstaller (`pip install pyinstaller`):
+
+```bat
+build.bat
+```
+
+hoặc thủ công:
+
+```bat
+python tools\make_icon.py
+python -m PyInstaller --noconfirm --clean Loi.spec
+```
+
+Kết quả: `dist\Loi.exe` (một file duy nhất, không cần Python khi chạy). Workflow GitHub Actions (`.github/workflows/build.yml`) tự dựng `.exe` và đính kèm vào Release khi bạn đẩy tag `v*`.
+
+Biến môi trường hữu ích khi dựng/chạy thử: `PORT` (cổng), `LOI_NO_OPEN=1` (không mở cửa sổ), `LOI_DEBUG=1` (in log request ra stderr).
+
+## Kiểm thử
+
+```bat
+python -m unittest discover -s tests -p "test_*.py"
+python tests\qa_live.py
+```
+
+- `tests/test_matching.py`: kiểm thử offline cho bộ phân tích tiêu đề YouTube và bộ chấm điểm (không cần mạng).
+- `tests/qa_live.py` + `tests/corpus.json`: bộ QA thực tế gồm **90 ca** (84 bài hát thuộc 18 ngôn ngữ + 5 ca phải "không khớp" + 1 bài không có dữ liệu), với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**, tất cả bài tìm được đều có lời đồng bộ.
+
+## Quyền riêng tư
+
+- App chỉ lắng nghe `127.0.0.1`. Không có telemetry, không quảng cáo.
+- Khi tra lời, chỉ tên bài / ca sĩ / thời lượng được gửi tới LRCLIB (hoặc lyrics.ovh). Không gửi thông tin tài khoản.
+- Token Spotify / AudD / Last.fm chỉ nằm trong `config.json` (hoặc `%APPDATA%\Loi\config.json` với bản `.exe`). Phần cài đặt chỉ mở được từ chính máy đang chạy app (không qua mạng LAN).
+- Khi dùng nghe loa đoán bài, đoạn ghi âm 8 giây được gửi tới AudD để nhận diện; app không lưu âm thanh.
+
+## Cấu trúc dự án
+
+```
+server.py               máy chủ web nhỏ + API (Python, không dependency)
+public/                 giao diện (HTML/CSS/JS thuần)
+scripts/now-playing.ps1 đọc media session của Windows
+assets/                 biểu tượng app (.ico, .png)
+tools/make_icon.py      vẽ biểu tượng bằng thư viện chuẩn
+packaging/              metadata file cho Loi.exe
+tests/                  unit test + bộ QA đa ngôn ngữ
+.github/workflows/      CI dựng .exe, gắn vào Release khi có tag v*
+Loi.spec, build.bat     đóng gói bằng PyInstaller
+data/                   cache lời, token Spotify (tự tạo, không commit)
+config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
+```
+
+## Ghi công
+
+- Lời bài hát: [LRCLIB](https://lrclib.net), dự phòng [lyrics.ovh](https://lyrics.ovh)
+- Nhận diện âm thanh: [AudD](https://audd.io)
+- Dữ liệu nhạc: [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api)
+
+## Giấy phép
+
+[MIT](LICENSE) — dùng, sửa, chia sẻ tự do.
+
+---
+
+## English summary
+
+**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (Windows media sessions), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). It is written in pure Python standard library + vanilla HTML/CSS/JS, ships as a single `Loi.exe` built with PyInstaller, and fetches lyrics from LRCLIB. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
