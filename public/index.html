@@ -68,6 +68,12 @@
         </div>
       </section>
 
+      <section class="panel" id="sourcesPanel" hidden>
+        <h2 class="panel-title">Nguồn đang phát</h2>
+        <div id="sourcesList" class="sources"></div>
+        <div id="sourcesNote" class="sources-note" hidden></div>
+      </section>
+
       <section class="panel" id="recentPanel" hidden>
         <h2 class="panel-title">Gần đây</h2>
         <div id="recentList" class="recent"></div>
@@ -91,6 +97,10 @@
           <button id="offsetUp" class="chip-btn" title="Lời hiện muộn hơn 0.5s (phím ])">+0.5s</button>
           <button id="copyBtn" class="chip-btn" title="Sao chép lời (phím C)">Sao chép</button>
         </div>
+      </div>
+      <div class="live-notice" id="liveNotice" hidden>
+        <span class="live-notice-text" id="liveNoticeText"></span>
+        <span class="live-notice-actions" id="liveNoticeActions"></span>
       </div>
       <div id="lyrics" class="lyrics" tabindex="0" aria-live="polite"></div>
       <div class="stage-foot">

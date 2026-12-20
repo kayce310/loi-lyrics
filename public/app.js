@@ -52,6 +52,9 @@
     durText: $('durText'),
     recentPanel: $('recentPanel'),
     recentList: $('recentList'),
+    sourcesPanel: $('sourcesPanel'),
+    sourcesList: $('sourcesList'),
+    sourcesNote: $('sourcesNote'),
     hintPanel: $('hintPanel'),
     hintList: $('hintList'),
     stageSub: $('stageSub'),
@@ -61,6 +64,9 @@
     offsetLabel: $('offsetLabel'),
     copyBtn: $('copyBtn'),
     lyrics: $('lyrics'),
+    liveNotice: $('liveNotice'),
+    liveNoticeText: $('liveNoticeText'),
+    liveNoticeActions: $('liveNoticeActions'),
     providerText: $('providerText'),
     unpinBtn: $('unpinBtn'),
     searchOverlay: $('searchOverlay'),
@@ -93,6 +99,12 @@
     offset: 0,
     userScrolledAt: 0,
     idleRendered: false,
+    syncMode: null,       // null = auto, 'sync' | 'plain' (chosen by the listener for a live version)
+    clickSync: false,     // tap a line to re-align the lyrics from there
+    available: [],        // sources that currently have something to show
+    chosen: null,         // which source is being shown, and why
+    sourceLabels: {},     // key -> human label (kept for sources that stopped)
+    sourceSig: '',        // avoids rebuilding the <select> while it is open
   };
 
   /* ------------------------------------------------------------- helpers */
@@ -177,19 +189,132 @@
     } catch { /* server hiccup - keep going */ }
   }
 
-  function syncSourceOptions() {
+  function sourceLabelFor(key, available) {
+    const found = (available || []).find((a) => a.key === key || (a.kinds || []).includes(key));
+    if (found) return found.label;
+    if (state.sourceLabels[key]) return state.sourceLabels[key];
+    return { auto: 'Tự động', local: 'Máy này', spotify: 'Spotify', lastfm: 'Last.fm' }[key] || key;
+  }
+
+  // The "Nguồn ưu tiên" dropdown: Tự động + every detected app/source (with
+  // play/pause marks) + configured sources that are currently idle.
+  function syncSourceOptions(available, chosen) {
     const s = state.status;
     if (!s) return;
-    const opt = (v) => els.sourceSelect.querySelector(`option[value="${v}"]`);
-    if (opt('local')) opt('local').disabled = !s.local;
-    if (opt('spotify')) opt('spotify').disabled = !s.spotifyConfigured;
-    if (opt('lastfm')) opt('lastfm').disabled = !s.lastfmConfigured;
-    const selected = opt(state.source);
-    if (selected && selected.disabled) {
+    const avail = available !== undefined ? available : state.available;
+    const opts = [];
+    const seen = new Set();
+    const add = (value, label) => {
+      if (value && !seen.has(value)) {
+        seen.add(value);
+        opts.push({ value, label });
+      }
+    };
+    add('auto', 'Tự động — ưu tiên nguồn đang phát');
+    for (const a of avail) state.sourceLabels[a.key] = a.label;
+    for (const a of avail) {
+      if ((a.kinds || []).includes('local')) add(a.key, `${a.playing ? '▶' : '⏸'} ${a.label}`);
+    }
+    const hasLocalOpts = avail.some((a) => (a.kinds || []).includes('local'));
+    if (state.source === 'local' && hasLocalOpts) {
+      // legacy "Máy này" preference: local apps are listed one by one now, and
+      // automatic mode already prefers whichever local app is playing
       state.source = 'auto';
-      els.sourceSelect.value = 'auto';
       localStorage.setItem(LS.source, 'auto');
     }
+    if (s.local && !hasLocalOpts) add('local', 'Máy này');
+    if (s.spotifyConfigured) {
+      const spot = avail.find((a) => a.key === 'spotify');
+      add('spotify', spot ? `${spot.playing ? '▶' : '⏸'} ${spot.label}` : 'Spotify');
+    } else if (!seen.has('spotify')) {
+      seen.add('spotify');
+      opts.push({ value: 'spotify', label: 'Spotify (chưa kết nối)', disabled: true });
+    }
+    if (s.lastfmConfigured) add('lastfm', 'Last.fm');
+    // keep a saved preference selectable even when that source is stopped now
+    if (!seen.has(state.source)) add(state.source, `${sourceLabelFor(state.source, avail)} (ưu tiên)`);
+    // if the chosen option is unconfigured (e.g. Spotify was just disconnected) fall back to auto
+    const selected = opts.find((o) => o.value === state.source);
+    if (selected && selected.disabled) {
+      state.source = 'auto';
+      localStorage.setItem(LS.source, 'auto');
+    }
+    const sig = opts.map((o) => `${o.value}|${o.label}|${o.disabled ? 'd' : ''}`).join('~');
+    if (sig !== state.sourceSig) {
+      state.sourceSig = sig;
+      els.sourceSelect.innerHTML = '';
+      for (const o of opts) {
+        const el = document.createElement('option');
+        el.value = o.value;
+        el.textContent = o.label;
+        el.disabled = !!o.disabled;
+        els.sourceSelect.append(el);
+      }
+    }
+    els.sourceSelect.value = state.source;
+  }
+
+  function setPreferredSource(key) {
+    state.source = key;
+    localStorage.setItem(LS.source, key);
+    state.lastTrackKey = null;
+    renderSourcesPanel();
+    syncSourceOptions();
+    pollNow();
+  }
+
+  function renderSourcesPanel() {
+    const avail = state.available || [];
+    const chosen = state.chosen;
+    const show = avail.length >= 2 || (avail.length >= 1 && state.source !== 'auto');
+    els.sourcesPanel.hidden = !show;
+    if (!show) return;
+    els.sourcesList.innerHTML = '';
+    for (const a of avail) {
+      const isChosen = !!(chosen && a.key === chosen.key);
+      const isPreferred = state.source !== 'auto' && ((a.kinds || []).includes(state.source) || a.key === state.source);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'source-item' + (isChosen ? ' chosen' : '') + (isPreferred ? ' preferred' : '');
+      const dot = document.createElement('span');
+      dot.className = 'source-dot' + (a.playing ? ' playing' : '');
+      const main = document.createElement('span');
+      main.className = 'source-main';
+      const top = document.createElement('span');
+      top.className = 'source-top';
+      const label = document.createElement('span');
+      label.className = 'source-label';
+      label.textContent = a.label;
+      const pill = document.createElement('span');
+      pill.className = 'source-pill' + (a.playing ? ' playing' : '');
+      pill.textContent = a.playing ? 'đang phát' : 'tạm dừng';
+      top.append(label, pill);
+      const song = document.createElement('span');
+      song.className = 'source-song';
+      song.textContent = [a.title, a.artist].filter(Boolean).join(' — ') || '—';
+      main.append(top, song);
+      btn.append(dot, main);
+      btn.title = isPreferred ? 'Nguồn ưu tiên — nguồn khác sẽ được dùng khi nguồn này dừng' : 'Bấm để ưu tiên nguồn này';
+      btn.addEventListener('click', () => {
+        if (state.source === a.key) setPreferredSource('auto');
+        else setPreferredSource(a.key);
+      });
+      els.sourcesList.append(btn);
+    }
+    let note = '';
+    if (chosen) {
+      if (chosen.reason === 'fallback') {
+        note = `Nguồn ưu tiên đang dừng — tự chuyển sang nguồn đang phát: ${chosen.label}.`;
+      } else if (chosen.reason === 'preferred') {
+        note = `Đang ưu tiên ${chosen.label}. Nguồn này dừng thì app tự dùng nguồn đang phát khác.`;
+      } else if (chosen.reason === 'auto') {
+        note = `Tự động: đang phát từ ${chosen.label}. Bấm một nguồn khác để ưu tiên nguồn đó.`;
+      } else if (chosen.reason === 'paused') {
+        note = 'Không có nguồn nào đang phát — đang hiện bài gần nhất.';
+      }
+    }
+    els.sourcesNote.textContent = note;
+    els.sourcesNote.hidden = !note;
   }
 
   function renderSourceHints() {
@@ -379,8 +504,11 @@
       if (data.sources) {
         state.status = data.sources;
         renderSourceHints();
-        syncSourceOptions();
       }
+      state.available = data.available || [];
+      state.chosen = data.chosen || null;
+      syncSourceOptions(state.available, state.chosen);
+      renderSourcesPanel();
       applyTrack(data.track || null);
     } catch {
       els.nowBadgeText.textContent = 'Không kết nối được máy chủ';
@@ -436,10 +564,14 @@
     state.lastTrackKey = null;
     state.basePosition = null;
     state.playing = false;
+    state.syncMode = null;
+    state.clickSync = false;
   }
 
   function renderIdle() {
     state.idleRendered = true;
+    hideLiveNotice();
+    els.lyrics.className = 'lyrics';
     els.nowCard.classList.remove('playing');
     els.nowBadgeText.textContent = 'Đang chờ nhạc…';
     els.trackTitle.textContent = 'Chưa có bài nào';
@@ -528,7 +660,7 @@
     }
   }
 
-  function renderLyricsEmpty({ icon, title, text, action }) {
+  function renderLyricsEmpty({ icon, title, text, action, actions }) {
     const wrap = document.createElement('div');
     wrap.className = 'empty';
     const ic = document.createElement('div');
@@ -539,18 +671,24 @@
     const p = document.createElement('p');
     p.textContent = text;
     wrap.append(ic, h, p);
-    if (action) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chip-btn';
-      btn.textContent = action.label;
-      btn.addEventListener('click', action.run);
-      wrap.append(btn);
+    const all = actions || (action ? [action] : []);
+    if (all.length) {
+      const row = document.createElement('div');
+      row.className = 'empty-actions';
+      for (const act of all) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip-btn';
+        btn.textContent = act.label;
+        btn.addEventListener('click', act.run);
+        row.append(btn);
+      }
+      wrap.append(row);
     }
     els.lyrics.append(wrap);
   }
 
-  async function loadLyrics() {
+  async function loadLyrics(fresh = false) {
     const t = state.track;
     if (!t) return;
     const key = trackKey(t) + (t.lyricsId ? `#${t.lyricsId}` : '');
@@ -558,6 +696,9 @@
     state.lyrics = null;
     state.lines = [];
     state.activeIndex = -1;
+    state.syncMode = null;
+    state.clickSync = false;
+    hideLiveNotice();
     els.providerText.textContent = '';
     els.stageTools.hidden = true;
     showLyricsSkeleton();
@@ -570,10 +711,11 @@
       params.set('title', t.title || '');
       if (t.album) params.set('album', t.album);
       if (t.duration) params.set('duration', String(Math.round(t.duration)));
+      if (fresh) params.set('fresh', '1');
     }
 
     try {
-      const res = await fetch('/api/lyrics?' + params.toString());
+      const res = await fetch('/api/lyrics?' + params.toString(), { cache: 'no-store' });
       const data = await res.json();
       if (state.lyricsKey !== key) return;
       state.lyrics = data && data.found ? data : null;
@@ -585,24 +727,91 @@
     }
   }
 
+  function hideLiveNotice() {
+    els.liveNotice.hidden = true;
+    els.liveNotice.classList.remove('is-info');
+    els.liveNoticeText.textContent = '';
+    els.liveNoticeActions.innerHTML = '';
+  }
+
+  function addNoticeButton(label, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn';
+    btn.textContent = label;
+    btn.addEventListener('click', onClick);
+    els.liveNoticeActions.append(btn);
+  }
+
+  function showLiveNotice(mode) {
+    const data = state.lyrics || {};
+    const diffSec = Math.abs(Math.round(Number(data.durationDiff) || 0));
+    els.liveNotice.hidden = false;
+    els.liveNotice.classList.toggle('is-info', mode === 'live-ok');
+    els.liveNoticeText.textContent = '';
+    els.liveNoticeActions.innerHTML = '';
+    const findOther = () => openSearch(state.track ? `${state.track.title} ${state.track.artist}`.trim() : '');
+    if (mode === 'plain') {
+      els.liveNoticeText.textContent = `🎤 Bản live khác bản thu${diffSec ? ` (~${diffSec}s)` : ''} nên lời không đồng bộ theo nhịp — đang hiện lời không tô sáng.`;
+      addNoticeButton('Vẫn bật đồng bộ', () => { state.syncMode = 'sync'; renderLyrics(); });
+      addNoticeButton('Tìm bản khác', findOther);
+    } else if (mode === 'sync') {
+      els.liveNoticeText.textContent = '🎤 Đang đồng bộ theo bản thu — bản live thường biến tấu nên có thể lệch nhịp. Bấm vào câu đang hát để khớp lại từ câu đó.';
+      addNoticeButton('Tắt đồng bộ', () => { state.syncMode = 'plain'; renderLyrics(); });
+      addNoticeButton('Tìm bản khác', findOther);
+    } else if (mode === 'live-ok') {
+      els.liveNoticeText.textContent = '🎤 Đã khớp đúng bản live — lời đồng bộ theo chính bản thu live này.';
+    }
+  }
+
+  // In live "tap to sync" mode: clicking a line makes that line the one being
+  // sung right now, by shifting the saved offset for this track.
+  function resyncFromLine(event) {
+    if (!state.clickSync || state.pinned || !state.track) return;
+    const el = event.target.closest('.line');
+    if (!el || !el.dataset.time) return;
+    if (window.getSelection && String(window.getSelection()).length > 0) return; // selecting text, not tapping
+    const pos = currentPosition();
+    if (pos == null) return;
+    const lineTime = Number(el.dataset.time);
+    state.offset = Math.round((lineTime - pos) * 10) / 10;
+    saveOffset(trackKey(state.track), state.offset);
+    renderOffset();
+    const idx = state.lines.indexOf(el);
+    els.lyrics.querySelectorAll('.line.active').forEach((ln) => ln.classList.remove('active'));
+    state.activeIndex = -1;
+    state.userScrolledAt = 0;
+    setActiveLine(idx);
+    const text = el.textContent.trim();
+    toast(`Đã khớp lời từ câu: “${text.slice(0, 36)}${text.length > 36 ? '…' : ''}”`);
+  }
+
   function renderLyrics() {
     els.lyrics.className = 'lyrics';
     els.lyrics.innerHTML = '';
     state.lines = [];
     state.activeIndex = -1;
+    state.clickSync = false;
+    hideLiveNotice();
     const data = state.lyrics;
 
     if (!data) {
       els.stageTools.hidden = true;
       els.providerText.textContent = '';
+      const t = state.track || {};
+      const webQuery = `${t.title || ''} ${t.artist || ''} lyrics`.trim();
       renderLyricsEmpty({
         icon: '🔎',
         title: 'Chưa tìm thấy lời cho bài này',
-        text: 'Có thể bài hiếm lời, hoặc tên bài bị lệch. Thử tìm thủ công với tên khác nhé.',
-        action: {
-          label: 'Tìm bản khác',
-          run: () => openSearch(state.track ? `${state.track.title} ${state.track.artist}`.trim() : ''),
-        },
+        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài bị lệch. Bạn có thể thử lại, tìm bản khác, hoặc tra trên web.',
+        actions: [
+          { label: 'Thử lại', run: () => loadLyrics(true) },
+          { label: 'Tìm bản khác', run: () => openSearch(`${t.title || ''} ${t.artist || ''}`.trim()) },
+          {
+            label: 'Tra trên Google',
+            run: () => window.open('https://www.google.com/search?q=' + encodeURIComponent(webQuery), '_blank', 'noopener'),
+          },
+        ],
       });
       return;
     }
@@ -620,7 +829,13 @@
     }
 
     const lines = data.synced ? parseLrc(data.synced) : [];
-    if (lines.length) {
+    // Playing a live version whose lyrics only exist as a studio recording:
+    // the fixed timestamps would highlight the wrong lines, so default to
+    // plain lyrics and let the listener opt in to syncing / re-sync by tapping.
+    const liveMismatch = !!(data.live && lines.length && data.syncReliable === false);
+    const plainMode = lines.length && liveMismatch && state.syncMode !== 'sync';
+
+    if (lines.length && !plainMode) {
       const frag = document.createDocumentFragment();
       for (const line of lines) {
         const div = document.createElement('div');
@@ -631,17 +846,24 @@
       }
       els.lyrics.append(frag);
       state.lines = [...els.lyrics.children];
+      state.clickSync = liveMismatch;
       els.stageTools.hidden = false;
       els.lyrics.classList.toggle('no-sync', state.pinned || state.basePosition == null);
+      els.lyrics.classList.toggle('click-sync', state.clickSync);
       renderOffset();
       els.lyrics.scrollTop = 0;
+      if (liveMismatch) showLiveNotice('sync');
+      else if (data.live && data.liveVersion) showLiveNotice('live-ok');
     } else {
       els.lyrics.classList.add('plain');
       els.lyrics.textContent = data.plain || stripLrc(data.synced) || 'Không có nội dung lời.';
       els.stageTools.hidden = true;
+      if (plainMode) showLiveNotice('plain');
     }
 
-    els.providerText.textContent = data.provider ? `Lời từ ${data.provider}` : '';
+    let provider = data.provider ? `Lời từ ${data.provider}` : '';
+    if (data.confidence === 'medium') provider += ' · khớp theo tên bài + thời lượng';
+    els.providerText.textContent = provider;
     els.unpinBtn.hidden = !state.pinned;
   }
 
@@ -1239,10 +1461,7 @@
     els.unpinBtn.addEventListener('click', unpin);
 
     els.sourceSelect.addEventListener('change', () => {
-      state.source = els.sourceSelect.value;
-      localStorage.setItem(LS.source, state.source);
-      state.lastTrackKey = null;
-      pollNow();
+      setPreferredSource(els.sourceSelect.value);
     });
 
     els.searchForm.addEventListener('submit', (e) => {
@@ -1263,6 +1482,7 @@
     for (const ev of ['wheel', 'touchmove', 'pointerdown']) {
       els.lyrics.addEventListener(ev, () => { state.userScrolledAt = Date.now(); }, { passive: true });
     }
+    els.lyrics.addEventListener('click', resyncFromLine);
     els.lyrics.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
         state.userScrolledAt = Date.now();

@@ -191,9 +191,14 @@ def parse_dotnet_time(value):
         return None
 
 
-def get_local_now_playing():
+def app_slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+
+
+def get_local_sessions():
+    """Every media session on this PC: YouTube in a browser, Spotify app, VLC..."""
     if os.name != "nt":
-        return None
+        return []
     try:
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -206,31 +211,51 @@ def get_local_now_playing():
         lines = [ln for ln in text.splitlines() if ln.strip()]
         data = json.loads(lines[-1]) if lines else {}
     except Exception:
-        return None
+        return []
+    raw = data.get("sessions") or []
+    if isinstance(raw, dict):
+        raw = [raw]
 
-    if not data.get("ok") or not (data.get("title") or "").strip():
-        return None
-
-    position = float(data.get("position") or 0)
-    if data.get("playing"):
-        stamp = parse_dotnet_time(data.get("lastUpdated"))
-        if stamp:
-            position += time.time() - stamp.timestamp()
-    position = max(0.0, position)
-    duration = float(data.get("duration") or 0)
-
-    return {
-        "source": "local",
-        "title": data.get("title") or "",
-        "artist": data.get("artist") or "",
-        "album": data.get("album") or "",
-        "art": data.get("art") or None,
-        "isPlaying": bool(data.get("playing")),
-        "position": position if duration > 0 else None,
-        "duration": duration if duration > 0 else None,
-        "app": prettify_app(data.get("app")),
-        "device": "",
-    }
+    out, used = [], {}
+    now = time.time()
+    for item in raw:
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        app = prettify_app(item.get("app"))
+        base = app_slug(app) or "app"
+        n = used.get(base, 0)
+        used[base] = n + 1
+        slug = base if n == 0 else f"{base}-{n + 1}"
+        playing = bool(item.get("playing"))
+        position = float(item.get("position") or 0)
+        if playing:
+            stamp = parse_dotnet_time(item.get("lastUpdated"))
+            if stamp:
+                position += now - stamp.timestamp()
+        position = max(0.0, position)
+        duration = float(item.get("duration") or 0)
+        out.append({
+            "source": "local",
+            "title": title,
+            "artist": (item.get("artist") or "").strip(),
+            "album": (item.get("album") or "").strip(),
+            "art": item.get("art") or None,
+            "isPlaying": playing,
+            "position": position if duration > 0 else None,
+            "duration": duration if duration > 0 else None,
+            "app": app,
+            "device": "",
+            # selection metadata (used by the multi-source picker)
+            "key": "local:" + slug,
+            "kinds": ["local"],
+            "label": f"Máy này · {app}",
+            "playing": playing,
+            "current": bool(item.get("isCurrent")),
+            "order": len(out),
+            "appSlug": base,
+        })
+    return out
 
 
 # ---- Spotify (works across devices) ----
@@ -434,16 +459,142 @@ def handle_save_config(payload, port):
     return {"ok": True, "status": sources_status(port), "redirectUri": spotify_redirect_uri(port)}
 
 
+# --------------------------------------------------------------------------
+# Now playing: several sources at once
+# --------------------------------------------------------------------------
+# Candidates come from every Windows media session (Edge/YouTube, Spotify app,
+# VLC...), the Spotify Web API and Last.fm. The listener can prefer one source;
+# while it is playing it wins, and when it stops the app falls back to whichever
+# source is actually playing.
+
+def make_candidate(track, key, kinds, label, order=50):
+    if not track:
+        return None
+    c = dict(track)
+    c["key"] = key
+    c["kinds"] = list(kinds)
+    c["label"] = label
+    c["playing"] = bool(track.get("isPlaying"))
+    c["current"] = bool(track.get("current", False))
+    c["order"] = order
+    return c
+
+
+def same_song(a, b):
+    ta, tb = norm(a.get("title")), norm(b.get("title"))
+    if not ta or ta != tb:
+        return False
+    aa, ab = norm(a.get("artist")), norm(b.get("artist"))
+    if not aa or not ab:
+        return True
+    return aa == ab or artist_sim(aa, ab) >= 0.6
+
+
+def collect_candidates():
+    """Every source that has something to show, as selectable candidates."""
+    candidates = list(cached_now("local_sessions", 1.5, get_local_sessions) or [])
+
+    spotify = cached_now("spotify", 3, get_spotify_now_playing)
+    if spotify and spotify.get("title"):
+        label = "Spotify" + (f" · {spotify['device']}" if spotify.get("device") else "")
+        spot = make_candidate(spotify, "spotify", ["spotify"], label)
+        # The Spotify desktop app also exposes a Windows media session for the
+        # same song: merge both so it is listed once and "prefer Spotify" matches.
+        merged = False
+        for c in candidates:
+            if "local" in c["kinds"] and c.get("appSlug") == "spotify" and same_song(c, spot):
+                if "spotify" not in c["kinds"]:
+                    c["kinds"].append("spotify")
+                if spot["playing"] and not c["playing"]:
+                    c["playing"] = True
+                    c["isPlaying"] = True
+                    c["position"] = spot.get("position")
+                    c["duration"] = spot.get("duration") or c.get("duration")
+                    c["current"] = False
+                merged = True
+                break
+        if not merged:
+            candidates.append(spot)
+
+    lastfm = cached_now("lastfm", 10, get_lastfm_now_playing)
+    if lastfm and lastfm.get("title"):
+        if not any(same_song(c, lastfm) for c in candidates):
+            candidates.append(make_candidate(lastfm, "lastfm", ["lastfm"], "Last.fm", 60))
+    return candidates
+
+
+def preference_matches(candidate, prefer):
+    return prefer in candidate.get("kinds", []) or prefer == candidate.get("key")
+
+
+def _candidate_rank(c):
+    if "local" in c.get("kinds", []):
+        return (0 if c.get("current") else 1, c.get("order", 9))
+    if "spotify" in c.get("kinds", []):
+        return (2, 0)
+    return (3, 0)
+
+
+def choose_candidate(candidates, prefer="auto"):
+    """Pick the track to show, and say why.
+
+    * The preferred source wins while it is actually playing.
+    * If the preferred source stops (paused, closed, empty), fall back to the
+      source that IS playing right now.
+    * Nothing playing at all: show the preferred / paused track.
+    """
+    if not candidates:
+        return None, "none"
+    ordered = sorted(candidates, key=_candidate_rank)
+    playing = [c for c in ordered if c.get("playing")]
+    if prefer and prefer != "auto":
+        mine = [c for c in ordered if preference_matches(c, prefer)]
+        mine_playing = [c for c in mine if c.get("playing")]
+        if mine_playing:
+            return mine_playing[0], "preferred"
+        if playing:
+            return playing[0], "fallback"
+        if mine:
+            return mine[0], "paused"
+        return ordered[0], "paused"
+    if playing:
+        return playing[0], "auto"
+    return ordered[0], "paused"
+
+
+def public_available(candidates):
+    return [
+        {
+            "key": c["key"],
+            "kinds": c["kinds"],
+            "label": c["label"],
+            "playing": bool(c.get("playing")),
+            "title": c.get("title") or "",
+            "artist": c.get("artist") or "",
+            "device": c.get("device") or "",
+            "app": c.get("app") or "",
+        }
+        for c in candidates
+    ]
+
+
 def handle_now(query, port):
-    source = query.get("source") or "auto"
+    prefer = (query.get("source") or "auto").strip()[:40] or "auto"
+    candidates = collect_candidates()
+    chosen, reason = choose_candidate(candidates, prefer)
     track = None
-    if source in ("auto", "spotify"):
-        track = cached_now("spotify", 3, get_spotify_now_playing)
-    if not track and source in ("auto", "local"):
-        track = cached_now("local", 1.5, get_local_now_playing)
-    if not track and source in ("auto", "lastfm"):
-        track = cached_now("lastfm", 10, get_lastfm_now_playing)
-    return {"track": track, "sources": sources_status(port)}
+    if chosen:
+        track = {k: v for k, v in chosen.items() if k not in ("current", "order")}
+    return {
+        "track": track,
+        "chosen": (
+            {"key": chosen["key"], "label": chosen["label"], "reason": reason, "playing": bool(chosen.get("playing"))}
+            if chosen else None
+        ),
+        "preferred": prefer,
+        "available": public_available(candidates),
+        "sources": sources_status(port),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -658,29 +809,86 @@ def score_item(item, artist, title, duration):
     return score
 
 
-def acceptance_threshold(artist, item):
-    """How sure we need to be, depending on whether the artist agrees.
+def artist_state(artist, item):
+    """'match' / 'mismatch' / 'unknown' for the queried artist vs the entry."""
+    a_query = norm(artist)
+    if not a_query:
+        return "unknown", 0.0
+    a_sim = artist_sim(a_query, norm(item.get("artistName")))
+    return ("match" if a_sim >= 0.6 else "mismatch"), a_sim
 
-    * artist agrees: a reasonable title match is enough.
-    * no artist known (re-upload channels): need a strong title and duration.
-    * artist given but different in LRCLIB: only accept a near-exact hit, so
-      that e.g. a cover or another song sharing the same title is not shown.
+
+def verify_match(item, artist, title, duration):
+    """Automatic confirmation: are these lyrics really for this track?
+
+    Returns (confidence, extra_metadata) when confirmed, None otherwise.
+
+      artist agrees     -> accept when the title matches reasonably well
+                           ("high" when the title is (near) exact).
+      artist unknown    -> accept only if title is (near) exact + synced
+                           lyrics + duration within ~2.5% (5s min).
+      artist mismatches -> accept only if title is (near) exact + synced
+                           lyrics + duration within ~1.2% (3s min). Covers
+                           alias / slightly misspelled artist names while
+                           rejecting covers and unrelated songs with one title.
     """
-    if not norm(artist):
-        return 7.0
-    if artist_sim(norm(artist), norm(item.get("artistName"))) >= 0.6:
-        return 4.0
-    return 8.0
+    it_variants = title_variants(item.get("trackName"), item.get("artistName"))
+    nt_variants = title_variants(title, artist)
+    if not it_variants or not nt_variants:
+        return None
+    exact, jacc, contain = False, 0.0, 0.0
+    for it in it_variants:
+        for nt in nt_variants:
+            j, c = set_similarity(it, nt)
+            e = it == nt
+            if (e, j, c) > (exact, jacc, contain):
+                exact, jacc, contain = e, j, c
+
+    state, _ = artist_state(artist, item)
+    synced = bool(item.get("syncedLyrics"))
+    instrumental = bool(item.get("instrumental"))
+    item_dur = float(item.get("duration") or 0)
+    has_dur = bool(duration and item_dur)
+    diff = abs(item_dur - float(duration)) if has_dur else None
+
+    if state == "match":
+        if not (exact or jacc >= 0.34 or contain >= 0.85):
+            return None
+        confidence = "high" if (exact or jacc >= 0.75 or contain >= 0.95) else "medium"
+    else:
+        if not (exact or jacc >= 0.9):
+            return None
+        if not (synced or instrumental):
+            return None
+        if not has_dur:
+            return None
+        limit = max(3.0, 0.012 * float(duration)) if state == "mismatch" else max(5.0, 0.025 * float(duration))
+        if diff > limit:
+            return None
+        confidence = "medium"
+    return confidence, {
+        "titleExact": exact,
+        "titleJaccard": round(jacc, 2),
+        "artist": state,
+        "durationDiff": round(diff, 1) if diff is not None else None,
+        "synced": synced,
+    }
 
 
 def pick_best(results, artist, title, duration):
     best, best_score = None, 0.0
     for item in results:
-        score = score_item(item, artist, title, duration)
-        if score is None or score < acceptance_threshold(artist, item):
+        verdict = verify_match(item, artist, title, duration)
+        if not verdict:
             continue
+        score = score_item(item, artist, title, duration)
+        if score is None:
+            continue
+        if verdict[0] == "high":
+            score += 1.0
         if score > best_score:
             best, best_score = item, score
+            best["_confidence"] = verdict[0]
     return best, best_score
 
 
@@ -973,9 +1181,10 @@ def synced_variant(item, duration):
             best, best_diff = cand, diff
     if not best:
         return None
+    best = dict(best)
+    best["_confidence"] = item.get("_confidence") or "high"
     # keep the plain lyrics too when only the synced entry has them
     if not best.get("plainLyrics"):
-        best = dict(best)
         best["plainLyrics"] = item.get("plainLyrics") or strip_lrc(best.get("syncedLyrics"))
     return best
 
@@ -1085,21 +1294,28 @@ def find_best_item(artist, title, album, duration):
     return best, candidates
 
 
-def lyrics_ovh(artist, title):
-    if not artist or not title:
-        return None
-    url = f"https://api.lyrics.ovh/v1/{urllib.parse.quote(artist)}/{urllib.parse.quote(title)}"
-    status, data = http_json(url)
-    if status == 200 and data and (data.get("lyrics") or "").strip():
-        return data["lyrics"].strip()
-    return None
+LRC_STAMP_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+
+
+def lrc_last_time(text):
+    last = 0.0
+    for m in LRC_STAMP_RE.finditer(text or ""):
+        frac = int((m.group(3) or "0").ljust(3, "0")[:3]) / 1000.0
+        last = max(last, int(m.group(1)) * 60 + int(m.group(2)) + frac)
+    return last
 
 
 def shape_lyrics(item, provider="LRCLIB"):
     if not item:
         return None
     synced = item.get("syncedLyrics") or None
-    plain = item.get("plainLyrics") or strip_lrc(synced)
+    # guard against broken timestamps: synced lyrics that never start or run
+    # far past the song length would only highlight random lines
+    if synced:
+        last = lrc_last_time(synced)
+        if last <= 0 or (item.get("duration") and last > float(item["duration"]) + 30):
+            synced = None
+    plain = item.get("plainLyrics") or strip_lrc(synced) or strip_lrc(item.get("syncedLyrics"))
     if not synced and not plain:
         return None
     return {
@@ -1113,6 +1329,7 @@ def shape_lyrics(item, provider="LRCLIB"):
         "plain": plain,
         "instrumental": bool(item.get("instrumental")),
         "provider": provider,
+        "confidence": item.get("_confidence") or "high",
     }
 
 
@@ -1139,34 +1356,146 @@ def handle_lyrics(query):
         duration_num = float(duration) if duration else 0
     except Exception:
         duration_num = 0
-    key = "|".join(["lr10", norm(artist), norm(title), norm(album), str(round(duration_num))])
-    hit = cache_get(key)
-    if hit is not None:
-        return hit
+    fresh = query.get("fresh") == "1"
+    key = "|".join(["lr12", norm(artist), norm(title), norm(album), str(round(duration_num))])
+    if not fresh:
+        hit = cache_get(key)
+        if hit is not None:
+            return hit
 
     item, candidates = find_best_item(artist, title, album, duration_num)
 
+    live_playing = is_live_track(title, artist)
+    live_version = bool(live_playing and item and has_live_marker(item))
+    if item and live_playing and duration_num:
+        item_dur = float(item.get("duration") or 0)
+        if not live_version or (item_dur and abs(item_dur - duration_num) > max(10.0, 0.04 * duration_num)):
+            live_item = find_live_variant(item, artist, title, duration_num)
+            if live_item:
+                item = live_item
+                live_version = True
+
     result = shape_lyrics(item)
-    if not result:
-        fb_artist, fb_title = candidates[0]
-        fallback = lyrics_ovh(primary_artist(fb_artist) or fb_artist, clean_query_title(fb_title) or fb_title)
-        if fallback:
-            result = {
-                "found": True,
-                "id": None,
-                "track": title,
-                "artist": artist,
-                "album": album,
-                "duration": duration_num or None,
-                "synced": None,
-                "plain": fallback,
-                "instrumental": False,
-                "provider": "lyrics.ovh",
-            }
-    if not result:
+    if result:
+        item_dur = float(item.get("duration") or 0)
+        result.update(live_metadata(live_playing, live_version, item_dur, duration_num))
+    else:
         result = {"found": False}
     cache_set(key, result)
     return result
+# A live recording is a different audio take: longer intro, applause, ad-libs,
+# new verses. Studio timestamps will not line up with it. So:
+#   1. if LRCLIB has a live entry whose duration fits the video, use it;
+#   2. otherwise mark the result as "sync unreliable" so the UI can show plain
+#      lyrics and let the listener re-sync by tapping the line they hear.
+
+LIVE_TRACK_RE = re.compile(
+    r"(?i)(\(\s*live\b|\[\s*live\b|\bofficial\s+live\b|"
+    r"\blive\s+(?:concert|stage|at|from|in|on|performance|session|version|video|mv|show|tour|music\s+video|stream|band|20\d\d)\b|"
+    r"\bconcerts?\b|\bunplugged\b|\bhomecoming\b|on\s+stage|en\s+vivo\b|ao\s+vivo\b|"
+    r"đêm\s+nhạc|sân\s+khấu|đại\s+nhạc\s+hội|(?:[-–—(]\s*)live\s*[)\]]?\s*$)"
+)
+LIVE_MARK_RE = re.compile(
+    r"(?i)\b(live|concert|unplugged|in\s+concert|on\s+stage|live\s+at|live\s+from|live\s+version|"
+    r"live\s+session|en\s+vivo|en\s+directo|ao\s+vivo|现场|라이브)\b"
+)
+LIVE_NOISE_TOKENS = {
+    "live", "concert", "unplugged", "at", "in", "from", "on", "stage", "version", "session", "sessions",
+    "tour", "show", "en", "vivo", "ao", "directo", "the", "official", "video", "mv", "music",
+    "performance", "recorded", "bbc", "aid", "a", "and", "of", "for", "with", "full",
+}
+
+
+def is_live_track(title, artist=""):
+    return bool(LIVE_TRACK_RE.search(" ".join([title or "", artist or ""])))
+
+
+def has_live_marker(item):
+    text = " ".join([item.get("trackName") or "", item.get("albumName") or ""])
+    return bool(LIVE_MARK_RE.search(text))
+
+
+def live_core(title, artist):
+    return {t for t in title_core(title, artist) if t not in LIVE_NOISE_TOKENS and not t.isdigit()}
+
+
+def title_fits_live(base_tokens, cand_title, cand_artist):
+    ct = live_core(cand_title, cand_artist)
+    if not base_tokens or not ct:
+        return False
+    if base_tokens <= ct and len(ct - base_tokens) <= 3:
+        return True
+    inter = base_tokens & ct
+    return len(inter) / len(base_tokens | ct) >= 0.6
+
+
+def find_live_variant(item, artist, title, duration):
+    """A live LRCLIB entry of the same song whose duration matches the video."""
+    if not item or not duration:
+        return None
+    base_title = clean_query_title(item.get("trackName") or "")
+    base_tokens = live_core(base_title, item.get("artistName") or "")
+    if not base_tokens:
+        return None
+    pa = primary_artist(item.get("artistName") or "") or primary_artist(artist)
+    if not pa:
+        return None
+    queries = []
+    for q in (f"{pa} {base_title} live", f"{base_title} live"):
+        q = re.sub(r"\s{2,}", " ", q).strip()
+        if q and q not in queries:
+            queries.append(q)
+
+    tol = max(10.0, 0.04 * float(duration))
+    seen, found = set(), []
+    for q in queries:
+        for cand in lrclib_search(q):
+            cid = cand.get("id")
+            if cid in seen or cid == item.get("id"):
+                continue
+            seen.add(cid)
+            if not has_live_marker(cand):
+                continue
+            dur = cand.get("duration")
+            if not isinstance(dur, (int, float)):
+                continue
+            diff = abs(float(dur) - float(duration))
+            if diff > tol:
+                continue
+            if artist_sim(norm(pa), norm(cand.get("artistName"))) < 0.6:
+                continue
+            if not title_fits_live(base_tokens, cand.get("trackName"), cand.get("artistName")):
+                continue
+            if not (cand.get("syncedLyrics") or cand.get("plainLyrics")):
+                continue
+            found.append((0 if cand.get("syncedLyrics") else 1, diff, cand))
+        # a synced live entry with a very close duration is as good as it gets
+        if any(f[0] == 0 and f[1] <= 3 for f in found):
+            break
+    if not found:
+        return None
+    found.sort(key=lambda x: (x[0], x[1]))
+    best = dict(found[0][2])
+    best["_confidence"] = "high"
+    if not best.get("plainLyrics"):
+        best["plainLyrics"] = strip_lrc(best.get("syncedLyrics")) or item.get("plainLyrics")
+    return best
+
+
+def live_metadata(live_playing, live_version, item_dur, video_dur):
+    diff = 0.0
+    reliable = True
+    if video_dur and item_dur:
+        diff = float(item_dur) - float(video_dur)
+        tol = max(8.0, 0.04 * float(video_dur))
+        if live_playing and abs(diff) > tol:
+            reliable = False
+    return {
+        "live": bool(live_playing),
+        "liveVersion": bool(live_version),
+        "syncReliable": reliable,
+        "durationDiff": round(diff, 1),
+    }
 
 
 def handle_search(query):

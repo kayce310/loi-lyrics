@@ -1,5 +1,6 @@
-# Reads the current Windows media session (Spotify, browsers, any media app)
-# and prints a small JSON object on stdout.
+# Enumerates every Windows media session (all media apps / browser tabs that
+# expose one) and prints a JSON object on stdout. The server decides which one
+# is playing and which should be shown.
 $ErrorActionPreference = 'Stop'
 
 try {
@@ -7,7 +8,7 @@ try {
 } catch { }
 
 function Write-Result($obj) {
-    [Console]::Out.Write(($obj | ConvertTo-Json -Compress -Depth 4))
+    [Console]::Out.Write(($obj | ConvertTo-Json -Compress -Depth 5))
 }
 
 try {
@@ -29,61 +30,85 @@ try {
     [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
     $manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 
-    $session = $manager.GetCurrentSession()
-    if (-not $session) {
-        Write-Result @{ ok = $false; reason = 'no-session' }
-        exit 0
+    $sessions = @($manager.GetSessions())
+    $current = $null
+    try { $current = $manager.GetCurrentSession() } catch { $current = $null }
+    $currentApp = ''
+    $currentTitle = ''
+    if ($current) {
+        $currentApp = $current.SourceAppUserModelId
+        try {
+            $cprops = Await ($current.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+            $currentTitle = ($cprops.Title + '').Trim()
+        }
+        catch { }
     }
 
-    $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-    $playback = $session.GetPlaybackInfo()
-    $timeline = $session.GetTimelineProperties()
+    $list = @()
+    foreach ($session in $sessions) {
+        try {
+            $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+            $title = ($props.Title + '').Trim()
+            if (-not $title) { continue }
 
-    # Album art (optional, best effort).
-    $art = $null
-    try {
-        $thumbRef = $props.Thumbnail
-        if ($thumbRef) {
-            $stream = Await ($thumbRef.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-            $size = [int]$stream.Size
-            if ($size -gt 0 -and $size -lt 3000000) {
-                $mime = $stream.ContentType
-                [Windows.Storage.Streams.DataReader, Windows.Storage, ContentType = WindowsRuntime] | Out-Null
-                $reader = [Windows.Storage.Streams.DataReader]::new($stream)
-                Await ($reader.LoadAsync([uint32]$size)) ([uint32]) | Out-Null
-                $bytes = New-Object byte[] $size
-                $reader.ReadBytes($bytes)
-                $reader.Dispose()
-                $stream.Dispose()
-                if ($mime) {
-                    $art = 'data:' + $mime + ';base64,' + [Convert]::ToBase64String($bytes)
+            $playback = $session.GetPlaybackInfo()
+            $status = $playback.PlaybackStatus.ToString()
+            $timeline = $session.GetTimelineProperties()
+
+            # Album art (optional, best effort), capped at 1.5 MB per session.
+            $art = $null
+            try {
+                $thumbRef = $props.Thumbnail
+                if ($thumbRef) {
+                    $stream = Await ($thumbRef.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+                    $size = [int]$stream.Size
+                    if ($size -gt 0 -and $size -lt 1500000) {
+                        $mime = $stream.ContentType
+                        [Windows.Storage.Streams.DataReader, Windows.Storage, ContentType = WindowsRuntime] | Out-Null
+                        $reader = [Windows.Storage.Streams.DataReader]::new($stream)
+                        Await ($reader.LoadAsync([uint32]$size)) ([uint32]) | Out-Null
+                        $bytes = New-Object byte[] $size
+                        $reader.ReadBytes($bytes)
+                        $reader.Dispose()
+                        $stream.Dispose()
+                        if ($mime) {
+                            $art = 'data:' + $mime + ';base64,' + [Convert]::ToBase64String($bytes)
+                        }
+                    }
+                    else {
+                        $stream.Dispose()
+                    }
                 }
             }
-            else {
-                $stream.Dispose()
+            catch {
+                $art = $null
+            }
+
+            $app = $session.SourceAppUserModelId
+            $isCurrent = $false
+            if ($current) {
+                $isCurrent = ($app -eq $currentApp) -and ($title -eq $currentTitle)
+            }
+
+            $list += @{
+                app         = $app
+                isCurrent   = $isCurrent
+                title       = $title
+                artist      = ($props.Artist + '').Trim()
+                album       = ($props.AlbumTitle + '').Trim()
+                art         = $art
+                playing     = ($status -eq 'Playing')
+                status      = $status
+                position    = [math]::Round($timeline.Position.TotalSeconds, 2)
+                duration    = [math]::Round($timeline.EndTime.TotalSeconds, 2)
+                lastUpdated = $timeline.LastUpdatedTime.ToString('o')
             }
         }
-    }
-    catch {
-        $art = $null
+        catch { }
     }
 
-    $status = $playback.PlaybackStatus.ToString()
-
-    Write-Result @{
-        ok          = $true
-        title       = $props.Title
-        artist      = $props.Artist
-        album       = $props.AlbumTitle
-        art         = $art
-        app         = $session.SourceAppUserModelId
-        playing     = ($status -eq 'Playing')
-        status      = $status
-        position    = [math]::Round($timeline.Position.TotalSeconds, 2)
-        duration    = [math]::Round($timeline.EndTime.TotalSeconds, 2)
-        lastUpdated = $timeline.LastUpdatedTime.ToString('o')
-    }
+    Write-Result @{ ok = $true; sessions = @($list) }
 }
 catch {
-    Write-Result @{ ok = $false; reason = $_.Exception.Message }
+    Write-Result @{ ok = $false; reason = $_.Exception.Message; sessions = @() }
 }

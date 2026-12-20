@@ -13,11 +13,13 @@ Không tài khoản, không quảng cáo, không theo dõi. Chạy hoàn toàn t
 ## Tính năng
 
 - **Tự nhận bài đang phát trên Windows** — Spotify, YouTube, Apple Music, VLC, trình duyệt… bất kỳ app nào có media session.
+- **Nhiều nguồn cùng lúc** — ví dụ vừa mở YouTube trên trình duyệt vừa phát Spotify trên điện thoại/app: ô **Nguồn ưu tiên** liệt kê từng nguồn kèm trạng thái ▶/⏸; mục **Nguồn đang phát** cho bấm chọn nhanh. Nguồn ưu tiên đang phát thì được dùng; khi nó dừng (tạm dừng, đóng app), app **tự chuyển sang nguồn đang phát khác** và tự quay lại khi nguồn ưu tiên phát tiếp.
 - **Nghe nhạc từ điện thoại / máy khác** — kết nối Spotify (qua Web API) hoặc Last.fm để lấy bài đang phát trên thiết bị khác.
 - **Nghe loa rồi đoán bài** — bật micro, để loa phát gần máy 8 giây, app nhận diện (AudD) rồi tự tải lời.
-- **Lời đồng bộ (synced lyrics)** tự cuộn và tô sáng đúng câu đang hát, lấy từ [LRCLIB](https://lrclib.net); có fallback lyrics.ovh.
+- **Lời đồng bộ (synced lyrics)** tự cuộn và tô sáng đúng câu đang hát, lấy từ [LRCLIB](https://lrclib.net).
+- **Bản live / concert** — nhận biết video live; nếu LRCLIB có bản live đúng thời lượng thì dùng bản đó. Nếu chỉ có lời bản thu (bản live hay biến tấu, dài – ngắn hơn), app hiện lời **không tô sáng** kèm cảnh báo; khi bật đồng bộ, **bấm vào câu đang hát** để khớp lại nhịp bất cứ lúc nào.
 - **Hiểu tiêu đề YouTube** đa ngôn ngữ: bỏ rác `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. ...`, tách `Ca sĩ - Bài hát`, `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`, kênh hãng đĩa…
-- **Không hiện bừa**: nếu không đủ chắc chắn đúng bài, app báo "chưa tìm thấy lời" và cho bạn tự tìm bản khác, thay vì hiện lời bài khác.
+- **Tự xác nhận trước khi hiện lời** — chỉ hiện khi tên bài + nghệ sĩ khớp; nếu thiếu nghệ sĩ hoặc nghệ sĩ lệch thì bắt buộc tên bài gần như trùng khớp, có lời đồng bộ và thời lượng sát bản ghi. Không đủ bằng chứng thì báo "chưa tìm thấy lời" kèm nút **Thử lại / Tìm bản khác / Tra trên Google**, thay vì hiện lời bài khác.
 - **Chỉnh độ lệch lời** ±0.5 giây, nhớ riêng cho từng bài; **tìm bài thủ công**; lịch sử gần đây; ảnh bìa làm nền mờ; chế độ tập trung toàn màn hình.
 - **Cài đặt ngay trong app** (bánh răng): kết nối Spotify / AudD / Last.fm theo từng bước, có nút sao chép Redirect URI. Cấu hình lưu trong `config.json` trên máy bạn; riêng bản `.exe` lưu ở `%APPDATA%\Loi\config.json`.
 
@@ -83,7 +85,8 @@ Quyền micro chỉ được trình duyệt hỏi một lần cho mỗi lần ch
 
 - Không thấy bài đang phát? Mở app nhạc và bấm phát — nhiều app chỉ đăng ký media session khi đang phát.
 - Lời bị lệch? Dùng `[` `]` để chỉnh; độ lệch được nhớ cho từng bài.
-- Không tìm thấy lời? Bấm **Tìm bản khác** và thử tên bài không dấu hoặc tên tiếng Anh. Một số bài hiếm không có trong LRCLIB/lyrics.ovh thì app sẽ báo chưa tìm thấy thay vì đoán bừa.
+- Không tìm thấy lời? Bài mới phát hành có thể chưa có trong LRCLIB. Thử **Thử lại** (bỏ qua cache), **Tìm bản khác** (gõ tên không dấu / tiếng Anh) hoặc **Tra trên Google**. App không tự lấy lời từ nguồn không kiểm chứng được, nên sẽ báo chưa tìm thấy thay vì đoán bừa.
+- Bản live bị lệch nhịp? App đã tự chuyển sang lời không tô sáng cho bản live khác thời lượng với bản thu. Muốn tô sáng theo nhịp: bấm **Vẫn bật đồng bộ**, rồi bấm vào câu đang hát mỗi khi lệch (hoặc tinh chỉnh `[` `]`).
 - Đổi cổng thì nhớ cập nhật Redirect URI trong Spotify Dashboard cho khớp (Cài đặt luôn hiển thị đúng URI hiện tại để sao chép).
 
 ## Dựng bản `.exe`
@@ -112,13 +115,13 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- `tests/test_matching.py`: kiểm thử offline cho bộ phân tích tiêu đề YouTube và bộ chấm điểm (không cần mạng).
+- `tests/test_matching.py`: kiểm thử offline (23 test) cho bộ phân tích tiêu đề YouTube, cơ chế tự xác nhận lời (theo nghệ sĩ / tên bài / thời lượng / lời đồng bộ), xử lý bản live, chọn nguồn ưu tiên khi nhiều nguồn cùng phát và PKCE.
 - `tests/qa_live.py` + `tests/corpus.json`: bộ QA thực tế gồm **90 ca** (84 bài hát thuộc 18 ngôn ngữ + 5 ca phải "không khớp" + 1 bài không có dữ liệu), với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**, tất cả bài tìm được đều có lời đồng bộ.
 
 ## Quyền riêng tư
 
 - App chỉ lắng nghe `127.0.0.1`. Không có telemetry, không quảng cáo.
-- Khi tra lời, chỉ tên bài / ca sĩ / thời lượng được gửi tới LRCLIB (hoặc lyrics.ovh). Không gửi thông tin tài khoản.
+- Khi tra lời, chỉ tên bài / ca sĩ / thời lượng được gửi tới LRCLIB. Không gửi thông tin tài khoản.
 - Token Spotify / AudD / Last.fm chỉ nằm trong `config.json` (hoặc `%APPDATA%\Loi\config.json` với bản `.exe`). Phần cài đặt chỉ mở được từ chính máy đang chạy app (không qua mạng LAN).
 - Khi dùng nghe loa đoán bài, đoạn ghi âm 8 giây được gửi tới AudD để nhận diện; app không lưu âm thanh.
 
@@ -140,7 +143,7 @@ config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
 
 ## Ghi công
 
-- Lời bài hát: [LRCLIB](https://lrclib.net), dự phòng [lyrics.ovh](https://lyrics.ovh)
+- Lời bài hát: [LRCLIB](https://lrclib.net)
 - Nhận diện âm thanh: [AudD](https://audd.io)
 - Dữ liệu nhạc: [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api)
 
@@ -152,4 +155,4 @@ config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
 
 ## English summary
 
-**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (Windows media sessions), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). It is written in pure Python standard library + vanilla HTML/CSS/JS, ships as a single `Loi.exe` built with PyInstaller, and fetches lyrics from LRCLIB. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
+**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (every Windows media session — YouTube in a browser, Spotify app, VLC…), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). When several sources play at once you can pick a preferred source; if it stops, the app automatically falls back to whichever source is still playing. Live recordings are detected: a matching live LRCLIB entry is used when available, otherwise lyrics are shown unsynced with tap-to-realign. A strict auto-confirmation (title + artist + duration + synced lyrics) decides whether lyrics are shown at all. Written in pure Python standard library + vanilla HTML/CSS/JS, ships as a single `Loi.exe` built with PyInstaller. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
