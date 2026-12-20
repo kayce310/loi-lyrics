@@ -294,6 +294,68 @@ class CustomLyricsTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
 
+class PlaylistTests(unittest.TestCase):
+    SAMPLE = """Crying Over You - Những Ca Khúc Hay Nhất
+Đăng ký sub để được đón xem các clip mới nhất!
+
+Tracklist:
+00:00:00 1. Crying Over You - JustaTee, Binz
+00:05:43 2. Imma Heartbreaker - JustaTee, LK, Emily
+00:14:50 4. Xin Đừng Lặng Im - Soobin
+01:00:42 15. Lạ Lùng - Vũ
+01:35:30 23. Phía Sau Một Cô Gái - Soobin - Lofi
+
+#NhacBuon #NhacTamTrang
+"""
+
+    def test_parse_chapter_segments(self):
+        segs = server.parse_chapter_segments(self.SAMPLE, 5765)
+        self.assertEqual(len(segs), 5)
+        self.assertEqual(segs[0]["start"], 0)
+        self.assertEqual(segs[0]["end"], 343)
+        self.assertEqual(segs[0]["title"], "Crying Over You")
+        self.assertEqual(segs[0]["artist"], "JustaTee, Binz")
+        self.assertEqual(segs[2]["start"], 890)
+        self.assertEqual(segs[2]["title"], "Xin Đừng Lặng Im")
+        self.assertEqual(segs[2]["artist"], "Soobin")
+        self.assertEqual(segs[3]["title"], "Lạ Lùng")
+        self.assertEqual(segs[4]["title"], "Phía Sau Một Cô Gái")
+        self.assertEqual(segs[4]["artist"], "Soobin")
+        self.assertEqual(segs[-1]["end"], 5765)
+
+    def test_active_segment_index(self):
+        segs = server.parse_chapter_segments(self.SAMPLE, 5765)
+        self.assertEqual(server.active_segment_index(segs, 0), 0)
+        self.assertEqual(server.active_segment_index(segs, 342), 0)
+        self.assertEqual(server.active_segment_index(segs, 343), 1)
+        self.assertEqual(server.active_segment_index(segs, 900), 2)
+        self.assertEqual(server.active_segment_index(segs, 3641), 2)
+        self.assertEqual(server.active_segment_index(segs, 3642), 3)  # 01:00:42 is segment 15 (index 3)
+        self.assertEqual(server.active_segment_index(segs, 5764), 4)
+
+    def test_non_timestamp_description_gives_no_segments(self):
+        self.assertEqual(server.parse_chapter_segments("Just a normal description\nwith no timestamps", 300), [])
+        self.assertEqual(server.parse_chapter_segments("00:00 Intro", 300), [])
+
+    def test_other_timestamp_formats(self):
+        desc = "(00:00) Bài Một - Ca Sĩ A\n3:20 | Bài Hai - Ca Sĩ B\n0:07:00 - Bài Ba\n"
+        segs = server.parse_chapter_segments(desc, 600)
+        self.assertEqual([(s["start"], s["title"], s["artist"]) for s in segs],
+                         [(0, "Bài Một", "Ca Sĩ A"), (200, "Bài Hai", "Ca Sĩ B"), (420, "Bài Ba", "")])
+
+    def test_verify_segment_match(self):
+        item = {"trackName": "Xin Đừng Lặng Im", "artistName": "Soobin", "duration": 250, "syncedLyrics": "[00:01.00] x"}
+        # artist agrees -> chapter length estimate may be longer than the recording
+        self.assertEqual(server.verify_segment_match(item, "Soobin", "Xin Đừng Lặng Im", 300), "high")
+        self.assertIsNone(server.verify_segment_match(item, "Soobin", "Một Bài Khác", 250))
+        # no artist hint in the tracklist: exact title + synced + close length passes as medium
+        other = {"trackName": "Xin Đừng Lặng Im", "artistName": "Somebody", "duration": 250, "syncedLyrics": "[00:01.00] x"}
+        self.assertEqual(server.verify_segment_match(other, "", "Xin Đừng Lặng Im", 270), "medium")
+        self.assertIsNone(server.verify_segment_match(other, "", "Xin Đừng Lặng Im", 500))  # way too far
+        plain_other = {"trackName": "Xin Đừng Lặng Im", "artistName": "Somebody", "duration": 250, "plainLyrics": "abc"}
+        self.assertIsNone(server.verify_segment_match(plain_other, "", "Xin Đừng Lặng Im", 250))
+
+
 class NetEaseTests(unittest.TestCase):
     def test_clean_lrc_drops_credits_and_instrumentals(self):
         raw = ("[00:00.000] 作词 : Thinh Kainz\n[00:01.000] 作曲 : Someone\n[00:17.679]Dòng một\n"

@@ -1657,12 +1657,361 @@ def shape_lyrics(item, provider="LRCLIB"):
     }
 
 
+# ---- YouTube tracklists for playlists / compilations -----------------------
+# A 30–100 minute "playlist" or compilation video is not a single song: the
+# video description usually lists every song with a timestamp ("Tracklist:
+# 00:00 Song A - Artist / 05:43 Song B - Artist ..."). For a long video that
+# has no lyrics of its own, we find the YouTube video (search by title +
+# channel + duration), read that tracklist, pick the entry for the current
+# playback position and show the lyrics of that song. The UI re-asks when the
+# position crosses into the next chapter.
+
+PLAYLIST_MIN_DURATION = 600  # seconds; shorter tracks never go this route
+_playlist_lock = threading.Lock()
+_playlist_cache = {}
+PLAYLIST_TTL_FOUND = 24 * 3600
+PLAYLIST_TTL_MISS = 3 * 3600
+YT_HEADERS = {"Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8", "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+
+
+def yt_http(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **YT_HEADERS})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            return res.status, res.read().decode("utf-8", errors="replace")
+    except Exception:
+        return 0, ""
+
+
+def yt_walk(obj, key):
+    """Iteratively yield every value stored under `key` in a nested JSON tree."""
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if k == key:
+                    yield v
+                stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+
+
+def parse_clock(text):
+    """'1:36:05' / '05:43' / '5:43' -> seconds (0 when not a clock)."""
+    parts = re.findall(r"\d+", text or "")
+    if not parts or len(parts) > 3:
+        return 0
+    secs = 0
+    for part in parts:
+        secs = secs * 60 + int(part)
+    return secs
+
+
+def _yt_initial_data(html):
+    m = re.search(r"var ytInitialData\s*=\s*(\{.*?\});</script>", html or "", re.S)
+    if not m:
+        m = re.search(r'ytInitialData"\]\s*=\s*(\{.*?\});', html or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except Exception:
+        return None
+
+
+def yt_search_video(title, artist, duration):
+    """Find the YouTube video currently playing: title + channel + duration must fit."""
+    if not title or not duration:
+        return None
+    nt = norm(title)
+    queries = [title.strip()]
+    short = re.sub(r"\s{2,}", " ", title).strip()[:85]
+    if short and short not in queries:
+        queries.append(short)
+    best = None
+    for q in queries:
+        if not q:
+            continue
+        query = f"{q} {artist}".strip() if artist and len(q) < 55 else q
+        url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": query, "hl": "vi", "gl": "VN"})
+        status, html = yt_http(url)
+        if status != 200 or not html:
+            continue
+        data = _yt_initial_data(html)
+        if not isinstance(data, dict):
+            continue
+        for vr in yt_walk(data, "videoRenderer"):
+            if not isinstance(vr, dict):
+                continue
+            vid = vr.get("videoId")
+            if not vid:
+                continue
+            v_title = "".join(r.get("text", "") for r in ((vr.get("title") or {}).get("runs") or []))
+            owner = "".join(r.get("text", "") for r in ((vr.get("ownerText") or {}).get("runs") or []))
+            secs = parse_clock(((vr.get("lengthText") or {}).get("simpleText")) or "")
+            if not secs or abs(secs - duration) > max(2.0, 0.002 * duration):
+                continue
+            vt = set(norm(v_title).split())
+            if not vt:
+                continue
+            t_sim = token_overlap(norm(v_title), nt)
+            jacc, contain = set_similarity(vt, set(nt.split()))
+            if not (t_sim >= 0.6 or jacc >= 0.6 or contain >= 0.8):
+                continue
+            a_sim = artist_sim(norm(owner), norm(artist)) if artist else 0.0
+            if artist and a_sim < 0.5:
+                continue
+            score = 2 * t_sim + a_sim - abs(secs - duration) * 0.05
+            if best is None or score > best["score"]:
+                best = {"videoId": vid, "title": v_title, "author": owner, "duration": secs, "score": score}
+        if best:
+            break
+    return best
+
+
+def yt_video_info(video_id):
+    """Title / author / description of a YouTube video (parsed from the watch page)."""
+    url = f"https://www.youtube.com/watch?v={urllib.parse.quote(video_id)}&hl=vi&gl=VN"
+    status, html = yt_http(url)
+    if status != 200 or not html:
+        return None
+    m = re.search(r"var ytInitialPlayerResponse\s*=\s*(\{.*?\});(?:var|</script>)", html, re.S)
+    if not m:
+        return None
+    try:
+        pr = json.loads(m.group(1))
+    except Exception:
+        return None
+    vd = pr.get("videoDetails") or {}
+    return {
+        "videoId": video_id,
+        "title": vd.get("title") or "",
+        "author": vd.get("author") or "",
+        "length": int(float(vd.get("lengthSeconds") or 0) or 0),
+        "description": vd.get("shortDescription") or "",
+    }
+
+
+CHAPTER_LINE_RE = re.compile(
+    r"^\s*(?:[-–—•*+|]\s*)?\(?(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\)?\s*(?:[-–—:|.)\]]\s*|\s+)?(.+?)\s*$"
+)
+CHAPTER_NUMBER_RE = re.compile(
+    r"^\s*(?:(?:#|no\.?|track|bài|bai|part)\s*\d{1,3}\s*[.):\-–—]?\s*|\d{1,3}\s*[.):\-–—]\s*)",
+    re.I,
+)
+
+
+def clean_segment_text(text):
+    t = strip_quotes((text or "").strip())
+    for _ in range(2):
+        new = CHAPTER_NUMBER_RE.sub("", t).strip()
+        if new == t or not new:
+            break
+        t = new
+    t = re.sub(r"\s{2,}", " ", t).strip(" -–—|•")
+    return t
+
+
+def split_segment_song(text):
+    """"Crying Over You - JustaTee, Binz" -> ("Crying Over You", "JustaTee, Binz")."""
+    parts = [p.strip() for p in re.split(r"\s+[-–—|]\s+", text or "") if p.strip()]
+    if not parts:
+        return (text or "").strip(), ""
+    if len(parts) == 1:
+        return parts[0], ""
+    return parts[0], parts[1]
+
+
+def parse_chapter_segments(description, total_duration=0):
+    """Timestamped song list from a video description, or [] if there is none."""
+    raw = []
+    for line in (description or "").replace("\r", "").split("\n"):
+        m = CHAPTER_LINE_RE.match(line)
+        if not m:
+            continue
+        hh = int(m.group(1) or 0)
+        mm = int(m.group(2))
+        ss = int(m.group(3))
+        if ss > 59 or mm > 59:
+            continue
+        t = hh * 3600 + mm * 60 + ss
+        text = m.group(4).strip()
+        if not text or len(text) > 160 or re.search(r"https?://|www\.", text):
+            continue
+        raw.append((t, text))
+    segs = []
+    last_t = -1
+    for t, text in raw:
+        if t <= last_t:
+            continue
+        if not segs and t > 45:
+            continue
+        if total_duration and t >= total_duration - 5:
+            continue
+        cleaned = clean_segment_text(text)
+        if not cleaned:
+            continue
+        segs.append({"start": t, "text": cleaned})
+        last_t = t
+    if len(segs) < 2:
+        return []
+    for i, seg in enumerate(segs):
+        seg["end"] = segs[i + 1]["start"] if i + 1 < len(segs) else int(total_duration or (seg["start"] + 300))
+        seg["title"], seg["artist"] = split_segment_song(seg["text"])
+    return segs
+
+
+def active_segment_index(segments, position):
+    idx = 0
+    for i, seg in enumerate(segments):
+        if position + 0.5 >= seg["start"]:
+            idx = i
+        else:
+            break
+    return idx
+
+
+def get_playlist_info(artist, title, duration):
+    """Cached YouTube tracklist for a long playing video (None when not one)."""
+    if not title or not duration or duration < PLAYLIST_MIN_DURATION:
+        return None
+    key = "|".join([norm(artist), norm(title), str(int(round(duration)))])
+    now = time.time()
+    with _playlist_lock:
+        hit = _playlist_cache.get(key)
+        if hit is not None:
+            ttl = PLAYLIST_TTL_FOUND if hit[1] else PLAYLIST_TTL_MISS
+            if now - hit[0] < ttl:
+                return hit[1]
+    info = None
+    try:
+        match = yt_search_video(title, artist, duration)
+        if match:
+            vinfo = yt_video_info(match["videoId"])
+            if vinfo:
+                length = vinfo.get("length") or int(duration)
+                segs = parse_chapter_segments(vinfo.get("description") or "", length)
+                if len(segs) >= 2:
+                    info = {
+                        "videoId": match["videoId"],
+                        "videoTitle": vinfo.get("title") or match.get("title") or "",
+                        "author": vinfo.get("author") or match.get("author") or "",
+                        "length": length,
+                        "segments": segs,
+                    }
+    except Exception as exc:
+        log(f"playlist lookup failed: {exc}")
+        info = None
+    with _playlist_lock:
+        _playlist_cache[key] = (now, info)
+    return info
+
+
+def verify_segment_match(item, artist, title, est_dur):
+    """Like verify_match, but chapter lengths are estimates (intro/applause), so an
+    unconfirmed artist may pass with a wider length window when the video's own
+    tracklist names this exact song."""
+    it_variants = title_variants(item.get("trackName"), item.get("artistName"))
+    nt_variants = title_variants(title, artist)
+    if not it_variants or not nt_variants:
+        return None
+    exact, jacc, contain = False, 0.0, 0.0
+    for it in it_variants:
+        for nt in nt_variants:
+            j, c = set_similarity(it, nt)
+            e = it == nt
+            if (e, j, c) > (exact, jacc, contain):
+                exact, jacc, contain = e, j, c
+    state, _ = artist_state(artist, item)
+    synced = bool(item.get("syncedLyrics"))
+    instrumental = bool(item.get("instrumental"))
+    if state == "match":
+        if not (exact or jacc >= 0.34 or contain >= 0.85):
+            return None
+        return "high" if (exact or jacc >= 0.75 or contain >= 0.95) else "medium"
+    if not (exact or jacc >= 0.9):
+        return None
+    if not (synced or instrumental):
+        return None
+    item_dur = float(item.get("duration") or 0)
+    if not est_dur or not item_dur:
+        return None
+    if abs(item_dur - float(est_dur)) > max(25.0, 0.12 * float(est_dur)):
+        return None
+    return "medium"
+
+
+def find_segment_item(artist, title, est_dur, search_cache):
+    best, best_score, best_conf = None, 0.0, None
+    pa = primary_artist(artist)
+
+    def search(params):
+        key = tuple(sorted(params.items()))
+        if key not in search_cache:
+            search_cache[key] = lrclib_search_params(params)
+        return search_cache[key]
+
+    for q_title in query_title_variants(title)[:3]:
+        results = search({"track_name": q_title, "artist_name": pa}) if pa else []
+        if not results:
+            results = search({"track_name": q_title})
+        for item in results:
+            conf = verify_segment_match(item, artist, title, est_dur)
+            if not conf:
+                continue
+            score = score_item(item, artist, title, est_dur) or 0.0
+            if conf == "high":
+                score += 1.0
+            if score > best_score:
+                best, best_score, best_conf = item, score, conf
+        if best:
+            break
+    if best:
+        best = dict(best)
+        best["_confidence"] = best_conf
+    return best
+
+
+def lookup_segment_lyrics(seg):
+    """Lyrics for one tracklist entry ("Song - Artist"), using the chapter length as hint."""
+    est_dur = max(1.0, float(seg.get("end") or 0) - float(seg.get("start") or 0))
+    readings = []
+
+    def add(a, t):
+        a, t = (a or "").strip(), (t or "").strip()
+        if t and (a, t) not in readings:
+            readings.append((a, t))
+
+    add(seg.get("artist") or "", seg.get("title") or "")
+    for a, t in lyrics_candidates(seg.get("artist") or "", seg.get("title") or ""):
+        add(a, t)
+    add("", seg.get("text") or "")
+    for a, t in lyrics_candidates("", seg.get("text") or ""):
+        add(a, t)
+
+    search_cache = {}
+    for rd_artist, rd_title in readings[:5]:
+        best = find_segment_item(rd_artist, rd_title, est_dur, search_cache)
+        if not best:
+            continue
+        if not best.get("syncedLyrics"):
+            alt = synced_variant(best, est_dur)
+            if alt:
+                best = alt
+        shaped = shape_lyrics(best, provider="LRCLIB")
+        if shaped:
+            return shaped
+    return {"found": False}
+
+
 def handle_lyrics(query):
     track_id = query.get("id")
     artist = (query.get("artist") or "").strip()
     title = (query.get("title") or "").strip()
     album = (query.get("album") or "").strip()
     duration = query.get("duration")
+    position = query.get("position")
 
     if track_id:
         key = "id:" + str(track_id)
@@ -1680,6 +2029,10 @@ def handle_lyrics(query):
         duration_num = float(duration) if duration else 0
     except Exception:
         duration_num = 0
+    try:
+        pos_num = float(position) if position not in (None, "") else None
+    except Exception:
+        pos_num = None
 
     # 1) lyrics from the listener's own library always win for this track
     ckey, centry = custom_get(artist, title)
@@ -1691,10 +2044,14 @@ def handle_lyrics(query):
     key = "|".join(["lr13", str(int(custom_version().split("-")[0] or 0)),
                     str(int(custom_version().split("-")[-1] or 0)), ne_flag,
                     norm(artist), norm(title), norm(album), str(round(duration_num))])
+    may_be_playlist = pos_num is not None and duration_num >= PLAYLIST_MIN_DURATION
+    base_not_found = None
     if not fresh:
         hit = cache_get(key)
         if hit is not None:
-            return hit
+            if hit.get("found") or not may_be_playlist:
+                return hit
+            base_not_found = hit
 
     item, candidates = find_best_item(artist, title, album, duration_num)
     provider = "LRCLIB"
@@ -1735,8 +2092,39 @@ def handle_lyrics(query):
             result["confidence"] = "high"
         item_dur = float(item.get("duration") or 0)
         result.update(live_metadata(live_playing, live_version, item_dur, duration_num))
-    else:
-        result = {"found": False}
+        cache_set(key, result)
+        return result
+
+    # 3) No lyrics for the video as a whole. Long local videos may be YouTube
+    #    playlists / compilations: use the tracklist in the video description and
+    #    show the lyrics of the song playing at this position.
+    if may_be_playlist:
+        pl = get_playlist_info(artist, title, duration_num)
+        if pl and pl.get("segments"):
+            segs = pl["segments"]
+            idx = active_segment_index(segs, pos_num)
+            seg = segs[idx]
+            seg_key = "|".join(["pl", pl["videoId"], str(idx)])
+            seg_result = None if fresh else cache_get(seg_key)
+            if seg_result is None:
+                seg_result = lookup_segment_lyrics(seg)
+                cache_set(seg_key, seg_result)
+            result = dict(seg_result)
+            result["playlist"] = {
+                "videoId": pl["videoId"],
+                "videoTitle": pl.get("videoTitle") or "",
+                "author": pl.get("author") or "",
+                "index": idx,
+                "total": len(segs),
+                "start": seg["start"],
+                "end": seg["end"],
+                "label": seg["text"],
+                "song": seg.get("title") or seg["text"],
+                "artist": seg.get("artist") or "",
+            }
+            return result
+
+    result = base_not_found if base_not_found is not None else {"found": False}
     cache_set(key, result)
     return result
 

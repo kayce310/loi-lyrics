@@ -120,6 +120,8 @@
     customKey: null,      // key of the listener's own lyrics entry used for this track
     editingCustomKey: null,
     customTarget: null,   // track the custom-lyrics dialog was opened for
+    playlist: null,       // YouTube tracklist (playlist video) info incl. active segment
+    segmentLoading: false,// true while the next playlist segment's lyrics are loading
     deleteArmed: false,   // two-step confirm for deleting own lyrics
     deleteTimer: null,
   };
@@ -690,6 +692,10 @@
     state.playing = !!track.isPlaying;
 
     if (changed) {
+      // a new track: playlist info / offsets belong to the previous one
+      state.playlist = null;
+      state.segmentLoading = false;
+      state.lyricsKey = null;
       if (track.unidentified) {
         // the player did not tell us which song this is: no lyrics lookup
         state.offset = 0;
@@ -736,6 +742,8 @@
     state.customKey = null;
     state.syncMode = null;
     state.clickSync = false;
+    state.playlist = null;
+    state.segmentLoading = false;
     state.lyricsKey = null;
     hideLiveNotice();
     els.providerText.textContent = '';
@@ -767,10 +775,14 @@
     state.playing = false;
     state.syncMode = null;
     state.clickSync = false;
+    state.playlist = null;
+    state.segmentLoading = false;
   }
 
   function renderIdle() {
     state.idleRendered = true;
+    state.playlist = null;
+    state.segmentLoading = false;
     hideLiveNotice();
     els.lyrics.className = 'lyrics';
     els.nowCard.classList.remove('playing');
@@ -930,18 +942,33 @@
       if (t.album) params.set('album', t.album);
       if (t.duration) params.set('duration', String(Math.round(t.duration)));
       if (fresh) params.set('fresh', '1');
+      // the live playhead lets the server pick the right chapter of a YouTube
+      // playlist/compilation video (and advance to the next song automatically)
+      if (!state.pinned) {
+        const pos = currentPosition();
+        if (typeof pos === 'number' && isFinite(pos)) params.set('position', String(Math.max(0, Math.round(pos))));
+      }
     }
 
     try {
       const res = await fetch('/api/lyrics?' + params.toString(), { cache: 'no-store' });
       const data = await res.json();
       if (state.lyricsKey !== key) return;
+      const pl = data && data.playlist;
+      state.playlist = pl ? { ...pl, trackKey: key } : null;
+      if (state.playlist) {
+        state.offset = loadOffset(t);
+        renderOffset();
+      }
       state.lyrics = data && data.found ? data : null;
       renderLyrics();
     } catch {
       if (state.lyricsKey !== key) return;
       state.lyrics = null;
+      state.playlist = null;
       renderLyrics();
+    } finally {
+      if (state.lyricsKey === key) state.segmentLoading = false;
     }
   }
 
@@ -965,7 +992,7 @@
     const data = state.lyrics || {};
     const diffSec = Math.abs(Math.round(Number(data.durationDiff) || 0));
     els.liveNotice.hidden = false;
-    els.liveNotice.classList.toggle('is-info', mode === 'live-ok');
+    els.liveNotice.classList.toggle('is-info', mode === 'live-ok' || mode === 'playlist');
     els.liveNoticeText.textContent = '';
     els.liveNoticeActions.innerHTML = '';
     const findOther = () => openSearch(state.track ? `${state.track.title} ${state.track.artist}`.trim() : '');
@@ -979,11 +1006,16 @@
       addNoticeButton('Tìm bản khác', findOther);
     } else if (mode === 'live-ok') {
       els.liveNoticeText.textContent = '🎤 Đã khớp đúng bản live — lời đồng bộ theo chính bản thu live này.';
+    } else if (mode === 'playlist') {
+      const pl = state.playlist || {};
+      const song = [pl.song, pl.artist].filter(Boolean).join(' — ');
+      els.liveNoticeText.textContent = `📺 Video danh sách nhạc (${pl.total || 0} bài) — đang ở phân đoạn ${(pl.index || 0) + 1}/${pl.total || 0}: “${song || pl.label || ''}” · ${fmtTime(pl.start || 0)}–${fmtTime(pl.end || 0)}. Lời tự chuyển khi video sang bài kế tiếp.`;
     }
   }
 
-  // In live "tap to sync" mode: clicking a line makes that line the one being
-  // sung right now, by shifting the saved offset for this track.
+  // Tap-to-sync, for every synced track and for live versions: clicking a line
+  // makes that line the one being sung right now, by shifting the saved offset
+  // for this track (or for this playlist segment).
   function resyncFromLine(event) {
     if (!state.clickSync || state.pinned || !state.track) return;
     const el = event.target.closest('.line');
@@ -993,7 +1025,7 @@
     if (pos == null) return;
     const lineTime = Number(el.dataset.time);
     state.offset = Math.round((lineTime - pos) * 10) / 10;
-    saveOffset(trackKey(state.track), state.offset);
+    saveOffset(offsetKey(state.track), state.offset);
     renderOffset();
     const idx = state.lines.indexOf(el);
     els.lyrics.querySelectorAll('.line.active').forEach((ln) => ln.classList.remove('active'));
@@ -1012,11 +1044,32 @@
     state.clickSync = false;
     hideLiveNotice();
     const data = state.lyrics;
+    const pl = state.playlist;
 
     if (!data) {
       els.stageTools.hidden = true;
       els.providerText.textContent = '';
       state.customKey = null;
+      if (pl) {
+        // playlist video, but the song playing right now has no lyrics yet
+        showLiveNotice('playlist');
+        const segSong = [pl.song, pl.artist].filter(Boolean).join(' — ');
+        renderLyricsEmpty({
+          icon: '🎵',
+          title: 'Chưa có lời cho bài đang phát trong video',
+          text: `Video là danh sách nhạc (${pl.total} bài). Đang ở phân đoạn ${pl.index + 1}: “${segSong || pl.label}” (${fmtTime(pl.start)}–${fmtTime(pl.end)}). Kho LRCLIB chưa có lời cho bài này — bạn có thể thử lại, tìm bài khác hoặc tra trên web.`,
+          actions: [
+            { label: 'Thử lại', run: () => loadLyrics(true), primary: true },
+            { label: 'Tìm bài khác', run: () => openSearch(`${pl.song || ''} ${pl.artist || ''}`.trim()) },
+            {
+              label: 'Tra trên Google',
+              run: () => window.open('https://www.google.com/search?q=' + encodeURIComponent(`${pl.song || ''} ${pl.artist || ''} lyrics`.trim()), '_blank', 'noopener'),
+            },
+          ],
+        });
+        updateCustomButton();
+        return;
+      }
       const t = state.track || {};
       const webQuery = `${t.title || ''} ${t.artist || ''} lyrics`.trim();
       renderLyricsEmpty({
@@ -1058,31 +1111,37 @@
     // plain lyrics and let the listener opt in to syncing / re-sync by tapping.
     const liveMismatch = !!(data.live && lines.length && data.syncReliable === false);
     const plainMode = lines.length && liveMismatch && state.syncMode !== 'sync';
+    // Tap-to-sync: whenever the playhead is known, clicking any line re-aligns
+    // the lyrics from that line (not only for live versions).
+    const canTapSync = !state.pinned && currentPosition() != null;
 
     if (lines.length && !plainMode) {
+      state.clickSync = canTapSync;
       const frag = document.createDocumentFragment();
       for (const line of lines) {
         const div = document.createElement('div');
         div.className = 'line';
         div.textContent = line.text;
         div.dataset.time = String(line.t);
+        if (state.clickSync) div.title = 'Bấm để khớp lời từ câu này';
         frag.append(div);
       }
       els.lyrics.append(frag);
       state.lines = [...els.lyrics.children];
-      state.clickSync = liveMismatch;
       els.stageTools.hidden = false;
       els.lyrics.classList.toggle('no-sync', state.pinned || state.basePosition == null);
       els.lyrics.classList.toggle('click-sync', state.clickSync);
       renderOffset();
       els.lyrics.scrollTop = 0;
-      if (liveMismatch) showLiveNotice('sync');
+      if (pl) showLiveNotice('playlist');
+      else if (liveMismatch) showLiveNotice('sync');
       else if (data.live && data.liveVersion) showLiveNotice('live-ok');
     } else {
       els.lyrics.classList.add('plain');
       els.lyrics.textContent = data.plain || stripLrc(data.synced) || 'Không có nội dung lời.';
       els.stageTools.hidden = true;
-      if (plainMode) showLiveNotice('plain');
+      if (pl) showLiveNotice('playlist');
+      else if (plainMode) showLiveNotice('plain');
     }
 
     let provider = data.provider ? `Lời từ ${data.provider}` : '';
@@ -1155,6 +1214,19 @@
         if (idx !== state.activeIndex) setActiveLine(idx);
       }
     }
+    // A YouTube playlist/compilation is playing: when the video reaches the
+    // next chapter, ask the server for that song's lyrics.
+    if (!state.pinned && state.playlist && !state.segmentLoading && state.playlist.trackKey === state.lyricsKey) {
+      const pos = currentPosition();
+      if (pos != null && state.track && !state.track.unidentified) {
+        const at = Math.round(pos);
+        // forward to the next chapter, or back when the listener seeks/replays
+        if (at >= state.playlist.end || at < state.playlist.start - 1) {
+          state.segmentLoading = true;
+          loadLyrics();
+        }
+      }
+    }
     updateProgressUI();
     requestAnimationFrame(tick);
   }
@@ -1169,8 +1241,17 @@
     }
   }
 
+  // Each song inside a YouTube playlist keeps its own offset.
+  function offsetKey(t) {
+    const base = trackKey(t);
+    if (state.playlist && state.playlist.trackKey === state.lyricsKey && typeof state.playlist.index === 'number') {
+      return `${base}#${state.playlist.index}`;
+    }
+    return base;
+  }
+
   function loadOffset(t) {
-    const value = offsets()[trackKey(t)];
+    const value = offsets()[offsetKey(t)];
     return typeof value === 'number' ? value : 0;
   }
 
@@ -1187,7 +1268,7 @@
   function setOffset(value) {
     if (!state.lines.length) return;
     state.offset = Math.round(value * 10) / 10;
-    if (state.track) saveOffset(trackKey(state.track), state.offset);
+    if (state.track) saveOffset(offsetKey(state.track), state.offset);
     renderOffset();
     state.activeIndex = -1;
     els.lyrics.querySelectorAll('.line.active').forEach((el) => el.classList.remove('active'));
@@ -1270,6 +1351,7 @@
   function pinTrack(track) {
     state.pinned = { ...track, isPlaying: false };
     state.track = state.pinned;
+    state.segmentLoading = false;
     state.basePosition = null;
     state.lines = [];
     state.activeIndex = -1;
@@ -1285,6 +1367,8 @@
 
   function unpin() {
     state.pinned = null;
+    state.playlist = null;
+    state.segmentLoading = false;
     els.unpinBtn.hidden = true;
     const live = state.liveTrack;
     if (live) {

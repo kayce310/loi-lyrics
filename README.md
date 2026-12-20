@@ -15,6 +15,10 @@ Không tài khoản, không quảng cáo, không theo dõi. Chạy hoàn toàn t
   <img src="docs/custom.png" width="49%" alt="Thêm lời của bạn">
 </p>
 
+Video dạng **playlist / tổng hợp** trên YouTube: app đọc tracklist có mốc thời gian trong mô tả video và hiện lời của đúng bài đang phát (tự chuyển khi sang bài kế tiếp).
+
+![Video playlist có phân đoạn](docs/playlist.png)
+
 ## Tính năng
 
 - **Tự nhận bài đang phát trên Windows** — Spotify, YouTube, Zing MP3, NhacCuaTui, Apple Music, VLC… bất kỳ app/trang nào có media session. Mỗi tab đang phát là một nguồn riêng (Edge (1), Edge (2)…).
@@ -25,6 +29,8 @@ Không tài khoản, không quảng cáo, không theo dõi. Chạy hoàn toàn t
 - **Nghe loa rồi đoán bài** — bật micro, để loa phát gần máy 8 giây, app nhận diện (AudD) rồi tự tải lời.
 - **Lời đồng bộ (synced lyrics)** tự cuộn và tô sáng đúng câu đang hát, lấy từ [LRCLIB](https://lrclib.net). Có thể bật thêm **NetEase Cloud Music** làm nguồn phụ (tuỳ chọn trong Cài đặt, mặc định tắt) cho những bài LRCLIB chưa có.
 - **Bản live / concert** — nhận biết video live; nếu LRCLIB có bản live đúng thời lượng thì dùng bản đó. Nếu chỉ có lời bản thu (bản live hay biến tấu, dài – ngắn hơn), app hiện lời **không tô sáng** kèm cảnh báo; khi bật đồng bộ, **bấm vào câu đang hát** để khớp lại nhịp bất cứ lúc nào.
+- **Video dạng playlist / tổng hợp trên YouTube** — video dài hàng chục phút không có lời riêng: app tìm đúng video đang phát (khớp tên + kênh + thời lượng), đọc **tracklist có mốc thời gian** trong phần mô tả, chọn bài ứng với vị trí đang phát và hiện lời bài đó (kèm thanh “📺 phân đoạn 2/23: Bài — Ca sĩ · 5:43–10:29”). Khi video sang bài kế tiếp — hoặc khi bạn tua lùi — app **tự chuyển lời** theo phân đoạn mới. Bài trong tracklist có dạng `Tên bài - Ca sĩ` (hoặc chỉ tên bài) đều được thử khớp; bài nào kho chưa có lời thì báo rõ bài đó và vẫn tự chuyển tiếp khi hết phân đoạn.
+- **Bấm vào lời để khớp nhịp (tap-to-sync)** — với mọi bài có lời đồng bộ (không chỉ bản live), thay vì chỉnh ±0.5 giây: bấm thẳng vào câu đang hát, lời được khớp lại từ câu đó ngay lập tức. Độ lệch được lưu riêng cho từng bài (và riêng từng bài trong video playlist); các nút `−0.5s` / `+0.5s` vẫn giữ để tinh chỉnh.
 - **Hiểu tiêu đề YouTube** đa ngôn ngữ: bỏ rác `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. ...`, tách `Ca sĩ - Bài hát`, `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`, kênh hãng đĩa…
 - **Tự xác nhận trước khi hiện lời** — chỉ hiện khi tên bài + nghệ sĩ khớp; nếu thiếu nghệ sĩ hoặc nghệ sĩ lệch thì bắt buộc tên bài gần như trùng khớp, có lời đồng bộ và thời lượng sát bản ghi. Không đủ bằng chứng thì báo "chưa tìm thấy lời" kèm nút **Thêm lời của bạn / Thử lại / Tìm bản khác / Tra trên Google**, thay vì hiện lời bài khác.
 - **Giao diện** tối, kính mờ, màu chuyển theo bài; lời đang hát nổi bật với vạch tím – xanh; ảnh bìa làm nền mờ; lịch sử gần đây có ảnh thu nhỏ; chế độ tập trung toàn màn hình; tôn trọng `prefers-reduced-motion`.
@@ -95,7 +101,8 @@ Quyền micro chỉ được trình duyệt hỏi một lần cho mỗi lần ch
 - Không thấy bài đang phát? Mở app nhạc và bấm phát — nhiều app chỉ đăng ký media session khi đang phát.
 - Lời bị lệch? Dùng `[` `]` để chỉnh; độ lệch được nhớ cho từng bài.
 - Không tìm thấy lời? Bài mới phát hành có thể chưa có trong LRCLIB. Thử **Thử lại** (bỏ qua cache), **Tìm bản khác** (gõ tên không dấu / tiếng Anh) hoặc **Tra trên Google**. App không tự lấy lời từ nguồn không kiểm chứng được, nên sẽ báo chưa tìm thấy thay vì đoán bừa.
-- Bản live bị lệch nhịp? App đã tự chuyển sang lời không tô sáng cho bản live khác thời lượng với bản thu. Muốn tô sáng theo nhịp: bấm **Vẫn bật đồng bộ**, rồi bấm vào câu đang hát mỗi khi lệch (hoặc tinh chỉnh `[` `]`).
+- Lời bị lệch nhịp? Bấm thẳng vào câu đang hát — lời khớp lại từ câu đó ngay (lưu riêng cho bài này). Cần tinh chỉnh nhỏ thì dùng `−0.5s` / `+0.5s` hoặc phím `[` `]`.
+- Video playlist/tổng hợp dài hàng chục phút? App tự đọc tracklist trong mô tả video và hiện lời bài đang phát; chưa thấy thanh “📺 phân đoạn…” nghĩa là video không có danh sách bài kèm mốc thời gian (hoặc YouTube không trả về được) — khi đó bạn vẫn có thể bấm **Thêm lời của bạn**.
 - Bài chưa có lời hoặc lời sai? Bấm **Thêm lời của bạn** ở chân trang, dán lời (kèm mốc `[00:12.50]` nếu muốn đồng bộ). Lời của bạn được lưu trên máy và luôn được ưu tiên; bấm lại để sửa hoặc xoá.
 - NhacCuaTui (hoặc trang không lộ tên bài): app sẽ báo "Không lấy được tên bài từ NhacCuaTui". Bấm **Nghe & đoán bài** (cần token AudD trong Cài đặt) hoặc chọn nguồn khác trong ô **Nguồn ưu tiên**.
 - Nhiều tab cùng trình duyệt đang phát? Chúng xuất hiện riêng trong **Nguồn đang phát** (Edge (1), Edge (2)…); nguồn nào không lộ tên bài sẽ bị xếp sau các nguồn nhận diện được khi ở chế độ Tự động.
@@ -127,13 +134,14 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- `tests/test_matching.py`: kiểm thử offline (30 test) cho bộ phân tích tiêu đề YouTube, cơ chế tự xác nhận lời (theo nghệ sĩ / tên bài / thời lượng / lời đồng bộ), xử lý bản live, chọn nguồn ưu tiên khi nhiều nguồn cùng phát, nhận diện trang không lộ tên bài, kho lời cá nhân, làm sạch lời NetEase và PKCE.
+- `tests/test_matching.py`: kiểm thử offline (35 test) cho bộ phân tích tiêu đề YouTube, cơ chế tự xác nhận lời (theo nghệ sĩ / tên bài / thời lượng / lời đồng bộ), xử lý bản live, chọn nguồn ưu tiên khi nhiều nguồn cùng phát, nhận diện trang không lộ tên bài, kho lời cá nhân, làm sạch lời NetEase, đọc tracklist video playlist (nhiều định dạng mốc thời gian, tìm phân đoạn theo vị trí, xác nhận bài trong tracklist) và PKCE.
 - `tests/qa_live.py` + `tests/corpus.json`: bộ QA thực tế gồm **90 ca** (84 bài hát thuộc 18 ngôn ngữ + 5 ca phải "không khớp" + 1 bài không có dữ liệu), với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**, tất cả bài tìm được đều có lời đồng bộ.
 
 ## Quyền riêng tư
 
 - App chỉ lắng nghe `127.0.0.1`. Không có telemetry, không quảng cáo.
 - Khi tra lời, chỉ tên bài / ca sĩ / thời lượng được gửi tới LRCLIB; nếu bạn bật nguồn phụ NetEase thì các truy vấn tương tự cũng được gửi tới NetEase. Không gửi thông tin tài khoản.
+- Với video dài (từ 10 phút) chưa có lời, app có thể gửi tên video + kênh + thời lượng tới YouTube để tìm video và đọc mô tả công khai (tracklist). Không có dữ liệu nào khác được gửi đi.
 - Lời bạn tự thêm nằm trong `data/custom-lyrics.json` (bản `.exe`: `%APPDATA%\Loi\data\custom-lyrics.json`), không rời khỏi máy.
 - Token Spotify / AudD / Last.fm chỉ nằm trong `config.json` (hoặc `%APPDATA%\Loi\config.json` với bản `.exe`). Phần cài đặt chỉ mở được từ chính máy đang chạy app (không qua mạng LAN).
 - Khi dùng nghe loa đoán bài, đoạn ghi âm 8 giây được gửi tới AudD để nhận diện; app không lưu âm thanh.
@@ -157,6 +165,7 @@ config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
 ## Ghi công
 
 - Lời bài hát: [LRCLIB](https://lrclib.net); nguồn phụ tuỳ chọn: NetEase Cloud Music (API web không chính thức)
+- Tracklist video playlist: đọc trang YouTube công khai (không dùng API chính thức, không cần key) — có thể ngừng hoạt động nếu YouTube thay đổi hoặc chặn
 - Nhận diện âm thanh: [AudD](https://audd.io)
 - Dữ liệu nhạc: [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api)
 
@@ -168,4 +177,4 @@ config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
 
 ## English summary
 
-**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (every Windows media session — YouTube in a browser, Spotify app, VLC…), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). When several sources play at once you can pick a preferred source; if it stops, the app automatically falls back to whichever source is still playing. Web players that hide the song title from Windows (e.g. NhacCuaTui) are detected and offer one-tap microphone recognition instead of guessing from the page title. You can add your own lyrics (plain text or LRC timestamps) for any track — stored locally and preferred over every online source — and optionally enable NetEase Cloud Music as a secondary lyrics source. Live recordings are detected: a matching live LRCLIB entry is used when available, otherwise lyrics are shown unsynced with tap-to-realign. A strict auto-confirmation (title + artist + duration + synced lyrics) decides whether lyrics are shown at all. Written in pure Python standard library + vanilla HTML/CSS/JS with a polished dark glass UI, ships as a single `Loi.exe` built with PyInstaller. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
+**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (every Windows media session — YouTube in a browser, Spotify app, VLC…), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). When several sources play at once you can pick a preferred source; if it stops, the app automatically falls back to whichever source is still playing. Web players that hide the song title from Windows (e.g. NhacCuaTui) are detected and offer one-tap microphone recognition instead of guessing from the page title. You can add your own lyrics (plain text or LRC timestamps) for any track — stored locally and preferred over every online source — and optionally enable NetEase Cloud Music as a secondary lyrics source. Live recordings are detected: a matching live LRCLIB entry is used when available, otherwise lyrics are shown unsynced with tap-to-realign. For long YouTube playlist/compilation videos the app finds the video (title + channel + duration), reads the timestamped tracklist in its description, shows the lyrics of the song playing at the current position and switches automatically when the video moves to the next song (or when you seek back). With any synced lyrics, tapping the line being sung re-aligns the lyrics from that line instantly (saved per track and per playlist segment) — not just ±0.5s nudges. A strict auto-confirmation (title + artist + duration + synced lyrics) decides whether lyrics are shown at all. Written in pure Python standard library + vanilla HTML/CSS/JS with a polished dark glass UI, ships as a single `Loi.exe` built with PyInstaller. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
