@@ -34,7 +34,8 @@ Video dạng **playlist / tổng hợp** trên YouTube: app đọc tracklist có
 - **Bấm vào lời để khớp nhịp (tap-to-sync)** — với mọi bài có lời đồng bộ (không chỉ bản live), thay vì chỉnh ±0.5 giây: bấm thẳng vào câu đang hát, lời được khớp lại từ câu đó ngay lập tức. Độ lệch được lưu riêng cho từng bài (và riêng từng bài trong video playlist); các nút `−0.5s` / `+0.5s` vẫn giữ để tinh chỉnh.
 - **Hiểu tiêu đề YouTube** đa ngôn ngữ: bỏ rác `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. ...`, tách `Ca sĩ - Bài hát`, `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`, kênh hãng đĩa…
 - **Tự xác nhận trước khi hiện lời** — chỉ hiện khi tên bài + nghệ sĩ khớp; nếu thiếu nghệ sĩ hoặc nghệ sĩ lệch thì bắt buộc tên bài gần như trùng khớp, có lời đồng bộ và thời lượng sát bản ghi. Không đủ bằng chứng thì báo "chưa tìm thấy lời" kèm nút **Thêm lời của bạn / Thử lại / Tìm bản khác / Tra trên Google**, thay vì hiện lời bài khác.
-- **Giao diện** tối, kính mờ, màu chuyển theo bài; lời đang hát nổi bật với vạch tím – xanh; ảnh bìa làm nền mờ; lịch sử gần đây có ảnh thu nhỏ; chế độ tập trung toàn màn hình; tôn trọng `prefers-reduced-motion`.
+- **Giao diện** tối, kính mờ, màu chuyển theo bài; lời đang hát nổi bật với vạch tím – xanh; ảnh bìa làm nền mờ; lịch sử gần đây có ảnh thu nhỏ; chế độ tập trung toàn màn hình; tôn trọng `prefers-reduced-motion`. **Logo mới** (nốt nhạc kép ngọc trai trên nền thuỷ tinh tối, viền tím – xanh) vẽ từ một file SVG duy nhất (`assets/logo.svg`) rồi kết xuất ra favicon, logo trong app, bìa thay thế và bộ biểu tượng cài đặt.
+- **Cài như ứng dụng (PWA) & sẵn sàng cho Android** — có `manifest.webmanifest`, service worker (network-first, không đụng `/api/*`), biểu tượng 192/512 + maskable + Apple, safe-area và bố cục điện thoại riêng: trên màn hình hẹp, thẻ bài đang phát gọn lại, **lời nằm ngay bên dưới**, các bảng Nguồn/Gần đây xuống dưới; thanh trên cùng chỉ còn logo + tên + 4 nút tròn. Chi tiết và lộ trình đóng gói APK: [`docs/ANDROID.md`](docs/ANDROID.md).
 - **Chỉnh độ lệch lời** ±0.5 giây, nhớ riêng cho từng bài; **tìm bài thủ công**; phím tắt `/`, `M`, `F`, `[`, `]`, `C`, `Esc`.
 - **Cài đặt ngay trong app** (bánh răng): kết nối Spotify / AudD / Last.fm theo từng bước, có nút sao chép Redirect URI; công tắc bật nguồn lời phụ NetEase. Cấu hình lưu trong `config.json` trên máy bạn; riêng bản `.exe` lưu ở `%APPDATA%\Loi\config.json`.
 
@@ -74,6 +75,12 @@ Bấm nút **bánh răng** ở góc trên bên phải để mở **Cài đặt k
 > Vì sao không chỉ cần đăng nhập Spotify trên web? Spotify không cho app khác đọc phiên đăng nhập trong trình duyệt — mỗi app phải có Client ID riêng. App đã rút gọn tối đa: chỉ dán 1 ô Client ID, mọi thứ còn lại tự làm.
 
 Vẫn có thể cấu hình bằng file: sao chép `config.example.json` thành `config.json`. Biến môi trường `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `AUDD_API_TOKEN`, `LASTFM_API_KEY`, `LASTFM_USERNAME` được ưu tiên hơn file.
+
+## Cài như ứng dụng (PWA) trên máy tính & điện thoại
+
+- **Trên máy tính (Edge/Chrome)**: mở http://127.0.0.1:4783 → biểu tượng **Cài đặt ứng dụng / Install app** trên thanh địa chỉ (hoặc menu ⋯ → *Ứng dụng* → *Cài đặt trang này như ứng dụng*). Lời sẽ có biểu tượng riêng, cửa sổ riêng, lối tắt “Tìm bài hát” / “Chế độ tập trung”.
+- **Trên Android**: xem hướng dẫn đóng gói APK và những phần cần làm thêm cho bản native trong [`docs/ANDROID.md`](docs/ANDROID.md). Bản web đã tối ưu cho màn hình điện thoại (390 / 360 px, xoay ngang, tai thỏ) — không tràn ngang, lời nằm ngay dưới thẻ bài đang phát, nút bấm ≥ 40 px.
+- Service worker chỉ cache vỏ giao diện (HTML/CSS/JS/icon) theo kiểu **network-first**: khi server máy tính đang chạy bạn luôn nhận bản mới nhất; cache chỉ dùng khi không kết nối được. Mọi lời gọi `/api/*`, `/auth/*` đi thẳng, không bị cache.
 
 ## Nghe loa và đoán bài (micro) — âm thanh từ thiết bị khác
 
@@ -123,7 +130,7 @@ Dành cho các trang/app **cùng máy** không gửi tên bài cho Windows:
 
 ## Dựng bản `.exe`
 
-Yêu cầu Python 3.9+ và PyInstaller (`pip install pyinstaller`):
+Yêu cầu Python 3.9+, PyInstaller và Pillow (`pip install pyinstaller pillow`; Pillow chỉ dùng khi kết xuất lại biểu tượng từ `assets/logo.svg`, thiếu Pillow/Edge thì script giữ nguyên bộ icon đã commit):
 
 ```bat
 build.bat
@@ -132,9 +139,11 @@ build.bat
 hoặc thủ công:
 
 ```bat
-python tools\make_icon.py
+python tools\make_logo.py
 python -m PyInstaller --noconfirm --clean Loi.spec
 ```
+
+Muốn đổi logo? Sửa `assets/logo.svg` rồi chạy `python tools\make_logo.py` — script tự kết xuất lại `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png` và toàn bộ `public/icons/` (192/512, maskable, Apple, `logo.svg`).
 
 Kết quả: `dist\Loi.exe` (một file duy nhất, không cần Python khi chạy). Workflow GitHub Actions (`.github/workflows/build.yml`) tự dựng `.exe` và đính kèm vào Release khi bạn đẩy tag `v*`.
 
@@ -148,6 +157,7 @@ python tests\qa_live.py
 ```
 
 - `tests/test_matching.py`: kiểm thử offline (35 test) cho bộ phân tích tiêu đề YouTube, cơ chế tự xác nhận lời (theo nghệ sĩ / tên bài / thời lượng / lời đồng bộ), xử lý bản live, chọn nguồn ưu tiên khi nhiều nguồn cùng phát, nhận diện trang không lộ tên bài, kho lời cá nhân, làm sạch lời NetEase, đọc tracklist video playlist (nhiều định dạng mốc thời gian, tìm phân đoạn theo vị trí, xác nhận bài trong tracklist) và PKCE.
+- `tests/test_pwa.py`: 6 test cho lớp PWA / chuẩn bị Android — manifest hợp lệ và đủ icon, service worker cache đúng file vỏ và bỏ qua `/api/`, MIME tĩnh (`.js`, `.webmanifest`), thẻ meta trong `index.html`, đăng ký SW + nút nghe trực tiếp âm thanh máy, bố cục điện thoại (lời ngay dưới thẻ bài, không tràn ngang). Tổng cộng **41 test offline**.
 - `tests/qa_live.py` + `tests/corpus.json`: bộ QA thực tế gồm **90 ca** (84 bài hát thuộc 18 ngôn ngữ + 5 ca phải "không khớp" + 1 bài không có dữ liệu), với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**, tất cả bài tìm được đều có lời đồng bộ.
 
 ## Quyền riêng tư
@@ -164,11 +174,15 @@ python tests\qa_live.py
 ```
 server.py               máy chủ web nhỏ + API (Python, không dependency)
 public/                 giao diện (HTML/CSS/JS thuần)
+public/manifest.webmanifest, public/sw.js   PWA: cài như app, cache vỏ giao diện
+public/icons/           bộ biểu tượng sinh từ assets/logo.svg (192/512, maskable, Apple, logo.svg)
 scripts/now-playing.ps1 đọc media session của Windows
 scripts/record-loopback.ps1 thu trực tiếp âm thanh hệ thống (WASAPI loopback)
+assets/logo.svg         nguồn duy nhất của logo (favicon, brand mark, bìa thay thế, icon .ico)
 assets/                 biểu tượng app (.ico, .png)
-tools/make_icon.py      vẽ biểu tượng bằng thư viện chuẩn
+tools/make_logo.py      kết xuất logo.svg → .ico, PNG, icon PWA (cần Edge/Chrome + Pillow)
 packaging/              metadata file cho Loi.exe
+docs/ANDROID.md         lộ trình đóng gói app Android + bảng map chức năng Windows → Android
 tests/                  unit test + bộ QA đa ngôn ngữ
 .github/workflows/      CI dựng .exe, gắn vào Release khi có tag v*
 Loi.spec, build.bat     đóng gói bằng PyInstaller

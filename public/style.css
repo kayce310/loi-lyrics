@@ -150,16 +150,15 @@ a { color: var(--accent); }
 }
 
 .brand-mark {
+  flex: none;
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 13px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
-  color: #0a0c16;
-  box-shadow: 0 8px 26px rgba(139, 92, 246, .45), inset 0 1px 0 rgba(255, 255, 255, .35);
+  display: block;
+  filter: drop-shadow(0 8px 18px rgba(91, 61, 245, .48)) drop-shadow(0 2px 5px rgba(0, 0, 0, .45));
+  transition: transform .25s ease, filter .25s ease;
 }
-.brand-mark svg { display: block; }
+.brand:hover .brand-mark { transform: translateY(-1px) scale(1.03); filter: drop-shadow(0 10px 22px rgba(109, 76, 255, .58)) drop-shadow(0 2px 5px rgba(0, 0, 0, .45)); }
+.brand-mark img { display: block; width: 100%; height: 100%; border-radius: 9px; user-select: none; }
 
 .brand-name {
   font-family: var(--font-display);
@@ -338,7 +337,14 @@ a { color: var(--accent); }
   box-shadow: 0 26px 60px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .09), inset 0 1px 0 rgba(255, 255, 255, .12);
 }
 .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.cover-fallback svg { display: block; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .35)); }
+.cover-fallback img {
+  display: block;
+  width: 96px;
+  height: 96px;
+  border-radius: 23px;
+  filter: drop-shadow(0 16px 30px rgba(0, 0, 0, .55)) drop-shadow(0 0 26px rgba(124, 92, 255, .35));
+  user-select: none;
+}
 .cover-fallback {
   position: absolute;
   inset: 0;
@@ -346,8 +352,8 @@ a { color: var(--accent); }
   place-items: center;
   color: rgba(255, 255, 255, .8);
   background:
-    radial-gradient(120% 120% at 15% 0%, rgba(167, 139, 250, .55), transparent 60%),
-    radial-gradient(120% 120% at 100% 100%, rgba(56, 189, 248, .42), transparent 58%),
+    radial-gradient(120% 120% at 15% 0%, rgba(167, 139, 250, .50), transparent 60%),
+    radial-gradient(120% 120% at 100% 100%, rgba(56, 189, 248, .38), transparent 58%),
     linear-gradient(150deg, #2a2140, #121a26 62%, #0d1117);
 }
 
@@ -1582,16 +1588,16 @@ body.focus .line { font-size: clamp(1.4rem, 2.7vw, 2.05rem); }
 /* --------------------------------------------------------------- responsive */
 
 @media (max-width: 980px) {
-  .layout { grid-template-columns: 1fr; }
-  .side {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    padding: 0;
-    margin: 0;
-  }
-  .stage { position: static; height: auto; min-height: 62vh; border-radius: 26px; }
-  .lyrics { max-height: 72vh; }
+  /* minmax(0, 1fr): let the column shrink to the phone width instead of
+     growing to the widest nowrap child (which made the whole app overflow). */
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  /* Single column: unwrap the sidebar so the lyrics sit right under the
+     "now playing" card (order) and the extra panels follow below them. */
+  .side { display: contents; }
+  .now-card { order: 1; min-width: 0; }
+  .stage { order: 2; position: static; min-width: 0; height: auto; min-height: 0; border-radius: 26px; }
+  .panel { order: 3; min-width: 0; }
+  .lyrics { max-height: 60dvh; }
   .now-card {
     flex-direction: row;
     align-items: center;
@@ -1648,6 +1654,54 @@ body.focus .line { font-size: clamp(1.4rem, 2.7vw, 2.05rem); }
   .custom-body textarea { min-height: 200px; }
   .settings-foot { flex-wrap: wrap; }
   .toast { bottom: 18px; border-radius: 22px; }
+}
+
+/* ------------------------------------------------------- mobile app (PWA)
+   Installed on a phone the page runs edge-to-edge under the status bar and
+   gesture area, so keep content clear of the safe-area insets and stop the
+   browser's pull-to-refresh / double-tap zoom from fighting the lyric scroll. */
+
+html, body { overscroll-behavior-y: none; }
+body { -webkit-tap-highlight-color: transparent; }
+button, select, a, input, textarea, label { touch-action: manipulation; }
+.search-overlay, .settings-overlay, .mic-overlay, .custom-overlay { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+@supports (padding: env(safe-area-inset-top)) {
+  .topbar { padding-top: calc(16px + env(safe-area-inset-top)); }
+  .topbar::before { height: calc(92px + env(safe-area-inset-top)); }
+  .layout {
+    padding-left: calc(clamp(16px, 4vw, 48px) + env(safe-area-inset-left));
+    padding-right: calc(clamp(16px, 4vw, 48px) + env(safe-area-inset-right));
+    padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  }
+  .search-overlay, .settings-overlay, .mic-overlay, .custom-overlay {
+    padding-left: calc(10px + env(safe-area-inset-left));
+    padding-right: calc(10px + env(safe-area-inset-right));
+  }
+  .toast { bottom: calc(30px + env(safe-area-inset-bottom)); }
+  body.focus .stage { height: calc(100dvh - 104px - env(safe-area-inset-top)); }
+}
+
+@media (max-width: 560px) {
+  .topbar { padding-top: calc(12px + env(safe-area-inset-top)); }
+  /* Phone app bar: brand + 4 comfortable tap targets. The preferred-source
+     dropdown lives in the "Nguồn đang phát" panel on phones (tap a source). */
+  .brand-name { display: inline; }
+  .select-wrap { display: none; }
+  .top-actions { gap: 4px; flex: 1; justify-content: flex-end; }
+  .icon-btn { width: 40px; height: 40px; }
+  .search-overlay { padding-top: calc(8vh + env(safe-area-inset-top)); }
+  .settings-overlay, .custom-overlay {
+    padding-top: calc(4vh + env(safe-area-inset-top));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .layout { padding-bottom: calc(36px + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .icon-btn { width: 40px; height: 40px; }
+  .recent-item { padding: 9px 8px; }
+  .line { padding: 11px 14px; }
+  /* Keep the whole lyric panel (head + lines + footer) inside one screen. */
+  .lyrics { max-height: 56dvh; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2469,6 +2469,22 @@ def spotify_exchange_code(code, port, verifier=""):
 # HTTP server
 # --------------------------------------------------------------------------
 
+# Explicit MIME types for the web client: service workers refuse to register
+# unless app.js/sw.js are served as JavaScript, and the PWA manifest needs
+# application/manifest+json (Windows' registry mimetypes are unreliable).
+STATIC_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Loi/1.0"
     protocol_version = "HTTP/1.1"
@@ -2521,9 +2537,11 @@ class Handler(BaseHTTPRequestHandler):
         if not file.is_file():
             return self.send_json({"error": "not found"}, 404)
         body = file.read_bytes()
-        mime = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
-        if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
-            mime += "; charset=utf-8"
+        mime = STATIC_MIME.get(file.suffix.lower())
+        if not mime:
+            mime = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
+            if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
+                mime += "; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))

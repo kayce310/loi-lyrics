@@ -135,14 +135,12 @@
     return `${m}:${String(s).padStart(2, '0')}`;
   }
 
-  // Beamed double note, drawn as shapes (the same mark as the app icon) so it
-  // is always optically centred — a "♪" font glyph sits off-centre.
-  function noteSvg(size) {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true">` +
-      '<ellipse cx="7.4" cy="16.8" rx="3.3" ry="2.5" transform="rotate(-22 7.4 16.8)"/>' +
-      '<ellipse cx="16.4" cy="14.9" rx="3.3" ry="2.5" transform="rotate(-22 16.4 14.9)"/>' +
-      '<rect x="9" y="7.9" width="2" height="8.6" rx="1"/><rect x="17.9" y="5.9" width="2" height="8.8" rx="1"/>' +
-      '<path d="M9 7.9 19.9 5.9v3.8L9 11.7z"/></svg>';
+  // The Lời mark (rendered from assets/logo.svg into public/icons/): used for
+  // cover placeholders and recent-list fallbacks so every surface matches the
+  // app icon, brand mark and favicon.
+  const LOGO_URL = '/icons/icon-192.png';
+  function logoTileHtml() {
+    return `<img src="${LOGO_URL}" alt="" draggable="false">`;
   }
 
   function trackKey(t) {
@@ -804,7 +802,7 @@
     els.coverImg.removeAttribute('src');
     els.coverFallback.hidden = false;
     els.coverFallback.style.background = '';
-    els.coverFallback.innerHTML = noteSvg(58);
+    els.coverFallback.innerHTML = logoTileHtml();
     els.progressWrap.hidden = true;
     els.bg.classList.remove('has-art');
     els.stageSub.textContent = '';
@@ -842,7 +840,7 @@
     renderPlayState();
     if (t.unidentified) {
       els.trackTitle.textContent = `Đang phát từ ${t.site || 'trình duyệt'}`;
-      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” bên phải để nhận diện bằng âm thanh đang phát trên máy.';
+      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” để nhận diện bằng âm thanh đang phát trên máy.';
     } else {
       els.trackTitle.textContent = t.title || 'Không rõ tên bài';
       els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
@@ -860,7 +858,7 @@
       els.coverImg.hidden = true;
       els.coverImg.removeAttribute('src');
       els.coverFallback.hidden = false;
-      els.coverFallback.innerHTML = noteSvg(58);
+      els.coverFallback.innerHTML = logoTileHtml();
       const hue = hueFor((t.title || '') + (t.artist || ''));
       els.coverFallback.style.background =
         `radial-gradient(120% 120% at 15% 0%, hsla(${hue}, 85%, 70%, .55), transparent 60%),` +
@@ -1354,10 +1352,10 @@
         img.alt = '';
         img.loading = 'lazy';
         img.src = item.art;
-        img.addEventListener('error', () => { img.remove(); thumb.innerHTML = noteSvg(17); });
+        img.addEventListener('error', () => { img.remove(); thumb.innerHTML = logoTileHtml(); });
         thumb.append(img);
       } else {
-        thumb.innerHTML = noteSvg(17);
+        thumb.innerHTML = logoTileHtml();
       }
       const main = document.createElement('span');
       main.className = 'recent-main';
@@ -1835,8 +1833,8 @@
     }
   }
 
-  function toggleFocus() {
-    const on = document.body.classList.toggle('focus');
+  function toggleFocus(force) {
+    const on = document.body.classList.toggle('focus', typeof force === 'boolean' ? force : undefined);
     els.focusBtn.title = on ? 'Thoát chế độ tập trung (F)' : 'Chế độ tập trung (F)';
   }
 
@@ -1987,6 +1985,25 @@
     pollNow();
   }
 
+  function handleAppShortcut() {
+    // PWA / Android launcher shortcuts: /?action=search, /?action=focus
+    const params = new URLSearchParams(location.search);
+    const action = params.get('action');
+    if (!action) return;
+    history.replaceState(null, '', location.pathname);
+    if (action === 'search') openSearch('');
+    else if (action === 'focus') toggleFocus(true);
+  }
+
+  function registerServiceWorker() {
+    // Makes Lời installable as a PWA (desktop / Android). Only meaningful in a
+    // secure context (localhost or HTTPS); silently skipped otherwise.
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+
   function init() {
     els.sourceSelect.value = state.source;
     initWave();
@@ -1994,6 +2011,8 @@
     renderRecent();
     renderIdle();
     handleSpotifyQuery();
+    handleAppShortcut();
+    registerServiceWorker();
     loadStatus();
     pollNow();
     setInterval(pollNow, 5000);
