@@ -472,6 +472,149 @@
     return best;
   }
 
+  /* ------------------------------------------- noisy video titles
+     The YouTube app often reports the whole video title as the "song", e.g.
+     "Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em..."
+     or "Artist - Song (Official MV) | 4K". When the normal search finds
+     nothing, split the title into candidates, strip leading fluff and look
+     each piece up on LRCLIB. An entry is accepted only when its title is
+     fully contained in the candidate phrase, has synced lyrics, at least two
+     meaningful words and is not longer than the playing video/session. */
+
+  const GENERIC_TITLE_WORDS = new Set((
+    'ban bản tinh tình ca nhac nhạc khuc khúc bai bài hat hát remix live cover official mv m/v lyric lyrics video audio full mix ' +
+    'lien liên tuyen tuyển tap tập nhung những hay nhat nhất moi mới hot top album playlist version edit karaoke beat instrumental ' +
+    'ost soundtrack music songs song best collection compilation nonstop vinahouse lofi edm acoustic bolero tre trẻ vpop usuk kpop ' +
+    'label records channel entertainment tv media studio studios production group topic the and with for of in on to ' +
+    'vol phan phần mot một hai ba bon bốn nam năm sau truoc trước tiep tiếp theo'
+  ).split(/\s+/).filter(Boolean));
+
+  function hasMeaningfulTokens(tokens) {
+    for (const t of tokens) {
+      if (t.length <= 1) continue;
+      if (/^\d+$/.test(t)) continue;
+      if (!GENERIC_TITLE_WORDS.has(t)) return true;
+    }
+    return false;
+  }
+
+  function splitTitleChunks(text) {
+    return String(text || '')
+      .split(/\s*(?:\||｜|•|·|\/\/|\/|–|—|\s-\s|:\s|;|\n)\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  const FLUFF_WORDS = 'bản tình ca|tinh ca|tình ca|ca khúc|bai hat|bài hát|nhạc phẩm|nhac pham|bản hit|hit|bản nhạc|nhạc nền|nhac nen|' +
+    'liên khúc|lien khuc|tổng hợp|tong hop|tuyển tập|tuyen tap|tuyển chọn|tuyen chon|những|nhung|với|voi|gồm|gom|cùng|cung|và|va|' +
+    'playlist|album|mix|remix|nonstop|medley|collection|compilation';
+  const FLUFF_PREFIX_RE = new RegExp('^.*?(?:(?:[\\s:,\\-–—|+]*(?:\\d{1,2}\\s*)?(?:' + FLUFF_WORDS + ')(?=$|[\\s:,\\-–—|+]))+)', 'i');
+
+  function stripLeadingFluff(text) {
+    const t0 = String(text || '').trim();
+    const m = t0.match(FLUFF_PREFIX_RE);
+    if (m && m[0].length >= 3 && m[0].length < t0.length) {
+      const rest = t0.slice(m[0].length).replace(/^[\s\-–—|•:,.]+/, '').trim();
+      if (rest) return rest;
+    }
+    return t0;
+  }
+
+  function looksLikeVideoTitle(title) {
+    const t = String(title || '');
+    const words = norm(t).split(' ').filter(Boolean).length;
+    if (words >= 6) return true;
+    if (/[|｜•·–—]|\s-\s|["“”'‘’]|\.{2,}|…/.test(t)) return true;
+    return /\b(?:official|mv|m\/v|lyric|lyrics|video|live|remix|full|mix|liên khúc|tình ca|những|tuyển tập|album|playlist|cover)\b/i.test(t);
+  }
+
+  function titleCandidates(rawTitle) {
+    const base = String(rawTitle || '').trim();
+    const out = [];
+    const seen = new Set();
+    const add = (text) => {
+      let t = String(text || '').replace(/\.{2,}\s*$|…+\s*$/g, '').trim();
+      t = t.replace(/^\s*(?:\d{1,2}\s*[.)\-:]|track\s*\d+\s*[:.\-]?)\s*/i, '');
+      t = stripQuotes(t.replace(/^[\s\-–—|•:,.]+|[\s\-–—|•:,.]+$/g, ''));
+      if (!t) return;
+      const words = t.split(/\s+/).filter(Boolean);
+      if (words.length < 2 || words.length > 14) return;
+      const key = norm(t);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push(t);
+    };
+    // quoted phrases first ("...", “…”, '...', 「…」)
+    const qre = /["“”'‘’「」『』]([^"“”'‘’「」『』]{4,})["“”'‘’「」『』]/g;
+    let m;
+    while ((m = qre.exec(base))) { add(m[1]); add(stripLeadingFluff(m[1])); }
+    const chunks = splitTitleChunks(base);
+    for (const c of chunks) add(c);
+    // fluff-stripped versions of the title and every chunk (up to two passes),
+    // then split again: "Gấp đôi … với 2 bản tình ca A - B" -> "A", "B".
+    const pool = [base, ...chunks];
+    for (const p of pool) {
+      const s1 = stripLeadingFluff(p);
+      if (s1 && s1 !== p) {
+        add(s1);
+        for (const c of splitTitleChunks(s1)) add(c);
+        const s2 = stripLeadingFluff(s1);
+        if (s2 && s2 !== s1) { add(s2); for (const c of splitTitleChunks(s2)) add(c); }
+      }
+    }
+    if (!out.length) add(base);
+    return out;
+  }
+
+  async function findFromNoisyTitle(artist, rawTitle, duration, searchCache) {
+    const cands = titleCandidates(rawTitle);
+    if (!cands.length) return null;
+    const sc = searchCache || new Map();
+    const searchCached = async (params) => {
+      const key = JSON.stringify(params);
+      if (!sc.has(key)) sc.set(key, await lrclibSearchParams(params));
+      return sc.get(key);
+    };
+    let best = null;
+    let bestScore = 0;
+    let queries = 0;
+    for (const cand of cands) {
+      if (queries >= 12) break;
+      const candTokens = norm(cand).split(' ').filter(Boolean);
+      if (candTokens.length < 2 || !hasMeaningfulTokens(candTokens)) continue;
+      let results = await searchCached({ track_name: cand });
+      queries++;
+      if (!results.length && queries < 12) {
+        results = await searchCached({ q: cand });
+        queries++;
+      }
+      if (!results.length) continue;
+      const candSet = new Set(candTokens);
+      let order = 0;
+      for (const item of results) {
+        order++;
+        if (!item || !item.syncedLyrics) continue;
+        const titleKey = norm(item.trackName || '');
+        const tTokens = titleKey.split(' ').filter(Boolean);
+        if (tTokens.length < 2 || !hasMeaningfulTokens(tTokens)) continue;
+        // the LRCLIB title must appear in full inside the candidate phrase
+        if (!tTokens.every((tok) => candSet.has(tok))) continue;
+        const itemDur = Number(item.duration) || 0;
+        if (!itemDur) continue;
+        if (duration > 0 && itemDur > duration + 6) continue; // song can't be longer than the video/session
+        const aSim = Math.max(artistSim(norm(artist), norm(item.artistName)),
+          artistSim(norm(primaryArtist(artist)), norm(item.artistName)));
+        let score = Math.min(8, tTokens.length) + aSim * 4 + Math.max(0, 1.5 - 0.06 * order);
+        if (duration > 0) score += Math.max(0, 1 - Math.abs(duration - itemDur) / Math.max(1, duration)) * 0.5;
+        if (score > bestScore) {
+          best = Object.assign({}, item, { _confidence: 'medium' });
+          bestScore = score;
+        }
+      }
+    }
+    return best;
+  }
+
   function shapeLyrics(item, provider) {
     if (!item) return null;
     let synced = item.syncedLyrics || null;
@@ -748,7 +891,12 @@
     const ck = ['ly-and-1', norm(artist), norm(title), norm(album), Math.round(durationNum)].join('|');
     if (!fresh) { const hit = memGet(ck); if (hit) return hit; }
 
-    const item = await findLrclibItem(artist, title, durationNum);
+    const sharedSearch = new Map();
+    let item = await findLrclibItem(artist, title, durationNum, sharedSearch);
+    if (!item && looksLikeVideoTitle(title)) {
+      // messy video title from YouTube/other apps: try parsed song phrases
+      item = await findFromNoisyTitle(artist, title, durationNum, sharedSearch);
+    }
     // lyrics added under the matched (canonical) song title also apply
     const result = ownMatchedLyrics(item, shapeLyrics(item, 'LRCLIB') || { found: false });
     memSet(ck, result);

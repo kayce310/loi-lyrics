@@ -1402,6 +1402,157 @@ def find_best_item(artist, title, album, duration):
     return best, candidates
 
 
+# ---- Noisy video titles ----------------------------------------------------
+# The YouTube app (and some web players) report the whole video title as the
+# "song": "Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em..."
+# or "Artist - Song (Official MV) | 4K". When the normal search finds nothing,
+# split the title into candidates, strip leading fluff ("với 2 bản tình ca …")
+# and look each piece up on LRCLIB. An entry is accepted only when its title is
+# fully contained in the candidate phrase, has synced lyrics, at least two
+# meaningful words and is not longer than the playing video/session.
+
+GENERIC_TITLE_WORDS = set((
+    "ban bản tinh tình ca nhac nhạc khuc khúc bai bài hat hát remix live cover official mv m/v lyric lyrics video audio full mix "
+    "lien liên tuyen tuyển tap tập nhung những hay nhat nhất moi mới hot top album playlist version edit karaoke beat instrumental "
+    "ost soundtrack music songs song best collection compilation nonstop vinahouse lofi edm acoustic bolero tre trẻ vpop usuk kpop "
+    "label records channel entertainment tv media studio studios production group topic the and with for of in on to "
+    "vol phan phần mot một hai ba bon bốn nam năm sau truoc trước tiep tiếp theo"
+).split())
+FLUFF_WORDS = (
+    "bản tình ca|tinh ca|tình ca|ca khúc|bai hat|bài hát|nhạc phẩm|nhac pham|bản hit|hit|bản nhạc|nhạc nền|nhac nen|"
+    "liên khúc|lien khuc|tổng hợp|tong hop|tuyển tập|tuyen tap|tuyển chọn|tuyen chon|những|nhung|với|voi|gồm|gom|cùng|cung|và|va|"
+    "playlist|album|mix|remix|nonstop|medley|collection|compilation"
+)
+FLUFF_PREFIX_RE = re.compile(r"^.*?(?:(?:[\s:,\-–—|+]*(?:\d{1,2}\s*)?(?:" + FLUFF_WORDS + r")(?=$|[\s:,\-–—|+]))+)", re.I)
+VIDEO_TITLE_WORD_RE = re.compile(r"\b(?:official|mv|m/v|lyric|lyrics|video|live|remix|full|mix|liên khúc|tình ca|những|tuyển tập|album|playlist|cover)\b", re.I)
+TITLE_SPLIT_RE = re.compile(r"\s*(?:\||｜|•|·|//|/|–|—|\s-\s|:\s|;|\n)\s*")
+
+
+def _has_meaningful_tokens(tokens):
+    for t in tokens:
+        if len(t) <= 1 or t.isdigit():
+            continue
+        if t not in GENERIC_TITLE_WORDS:
+            return True
+    return False
+
+
+def strip_leading_fluff(text):
+    t0 = (text or "").strip()
+    m = FLUFF_PREFIX_RE.match(t0)
+    if m and 3 <= len(m.group(0)) < len(t0):
+        rest = t0[m.end():].strip(" -–—|•:,. ")
+        if rest:
+            return rest
+    return t0
+
+
+def _split_title_chunks(text):
+    return [p.strip() for p in TITLE_SPLIT_RE.split(text or "") if p and p.strip()]
+
+
+def looks_like_video_title(title):
+    t = title or ""
+    if len(norm(t).split()) >= 6:
+        return True
+    if re.search(r"[|｜•·–—]|\s-\s|[\"“”'‘’]|\.{2,}|…", t):
+        return True
+    return bool(VIDEO_TITLE_WORD_RE.search(t))
+
+
+def title_candidates(raw_title):
+    base = (raw_title or "").strip()
+    out, seen = [], set()
+
+    def add(text):
+        t = re.sub(r"(?:\.{2,}|…+)\s*$", "", text or "").strip()
+        t = re.sub(r"^\s*(?:\d{1,2}\s*[.)\-:]|track\s*\d+\s*[:.\-]?)\s*", "", t, flags=re.I)
+        t = strip_quotes(t.strip(" -–—|•:,. "))
+        if not t:
+            return
+        words = t.split()
+        if len(words) < 2 or len(words) > 14:
+            return
+        key = norm(t)
+        if not key or key in seen:
+            return
+        seen.add(key)
+        out.append(t)
+
+    for m in QUOTED_RE.finditer(base):
+        add(m.group(1))
+        add(strip_leading_fluff(m.group(1)))
+    chunks = _split_title_chunks(base)
+    for c in chunks:
+        add(c)
+    for p in [base] + chunks:
+        s1 = strip_leading_fluff(p)
+        if s1 and s1 != p:
+            add(s1)
+            for c in _split_title_chunks(s1):
+                add(c)
+            s2 = strip_leading_fluff(s1)
+            if s2 and s2 != s1:
+                add(s2)
+                for c in _split_title_chunks(s2):
+                    add(c)
+    if not out:
+        add(base)
+    return out
+
+
+def find_from_noisy_title(artist, raw_title, duration, search_cache=None):
+    cands = title_candidates(raw_title)
+    if not cands:
+        return None
+    sc = search_cache if search_cache is not None else {}
+
+    def search(params):
+        key = ("noisy",) + tuple(sorted(params.items()))
+        if key not in sc:
+            sc[key] = lrclib_search_params(params)
+        return sc[key]
+
+    best, best_score, queries = None, 0.0, 0
+    for cand in cands:
+        if queries >= 12:
+            break
+        cand_tokens = norm(cand).split()
+        if len(cand_tokens) < 2 or not _has_meaningful_tokens(cand_tokens):
+            continue
+        results = search({"track_name": cand})
+        queries += 1
+        if not results and queries < 12:
+            results = search({"q": cand})
+            queries += 1
+        if not results:
+            continue
+        cand_set = set(cand_tokens)
+        for order, item in enumerate(results, 1):
+            if not item or not item.get("syncedLyrics"):
+                continue
+            t_tokens = norm(item.get("trackName") or "").split()
+            if len(t_tokens) < 2 or not _has_meaningful_tokens(t_tokens):
+                continue
+            if not all(tok in cand_set for tok in t_tokens):
+                continue  # the LRCLIB title must appear in full inside the phrase
+            item_dur = float(item.get("duration") or 0)
+            if not item_dur:
+                continue
+            if duration and item_dur > float(duration) + 6:
+                continue  # a song cannot be longer than the playing video/session
+            a_sim = max(artist_sim(norm(artist), norm(item.get("artistName"))),
+                        artist_sim(norm(primary_artist(artist)), norm(item.get("artistName"))))
+            score = min(8, len(t_tokens)) + a_sim * 4 + max(0.0, 1.5 - 0.06 * order)
+            if duration:
+                score += max(0.0, 1 - abs(float(duration) - item_dur) / max(1.0, float(duration))) * 0.5
+            if score > best_score:
+                best = dict(item)
+                best["_confidence"] = "medium"
+                best_score = score
+    return best
+
+
 LRC_STAMP_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 
 
@@ -2106,6 +2257,9 @@ def handle_lyrics(query):
             base_not_found = hit
 
     item, candidates = find_best_item(artist, title, album, duration_num)
+    if not item and looks_like_video_title(title):
+        # messy video title from YouTube/other apps: try parsed song phrases
+        item = find_from_noisy_title(artist, title, duration_num)
     provider = "LRCLIB"
     if not item and load_config()["netease"]["enabled"]:
         item = netease_find(artist, title, duration_num)

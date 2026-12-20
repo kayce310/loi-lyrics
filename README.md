@@ -58,7 +58,7 @@
 
 - **Lời đồng bộ từ [LRCLIB](https://lrclib.net)** — tự cuộn và tô sáng đúng câu đang hát; màu giao diện chuyển theo ảnh bìa.
 - **Tự xác nhận trước khi hiện lời** — chỉ hiển thị khi tên bài, nghệ sĩ và thời lượng khớp; thiếu căn cứ thì báo “chưa tìm thấy lời” kèm các lựa chọn thay thế (nghe trực tiếp để đoán lại bài, tự thêm lời, tìm bản khác…), thay vì hiện lời của bài khác.
-- **Hiểu tiêu đề YouTube đa ngôn ngữ** — bóc `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, tách `Ca sĩ - Bài hát` / `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`…
+- **Hiểu tiêu đề YouTube đa ngôn ngữ** — bóc `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, tách `Ca sĩ - Bài hát` / `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`… Kể cả tiêu đề video dài kiểu “Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em...”: app tách cụm, bỏ đoạn mào đầu và tìm đúng bài có lời đồng bộ nằm trong tiêu đề (kèm ghi chú “khớp theo tên bài + thời lượng”).
 - **Video playlist hoặc tổng hợp** — với video dài không có lời riêng, Lời tìm đúng video (tên + kênh + thời lượng), đọc tracklist có mốc thời gian trong phần mô tả, hiện lời của bài đang phát và tự chuyển khi video sang bài kế tiếp (kể cả khi tua lùi).
 - **Bản live và concert** — dùng bản live nếu LRCLIB có bản khớp thời lượng; nếu không, lời được hiện ở dạng văn bản kèm cảnh báo và có thể khớp nhịp lại từ câu đang hát.
 - **Tap-to-sync** — bấm thẳng vào câu đang hát để khớp lại lời từ câu đó; độ lệch được lưu riêng cho từng bài (và từng phân đoạn playlist). Nút `−0.5s` / `+0.5s` để tinh chỉnh.
@@ -266,7 +266,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **49 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
+- **51 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
 - **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**.
 - **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: test, dựng `Loi.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: test, dựng `Loi-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 

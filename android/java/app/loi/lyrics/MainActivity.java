@@ -10,8 +10,6 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
@@ -41,6 +39,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -70,13 +70,15 @@ public class MainActivity extends Activity {
     final ExecutorService executor = Executors.newCachedThreadPool();
     private PermissionRequest pendingMicPermission;
 
-    // --- native microphone recorder (AudioRecord -> WAV) -------------------
+    // --- native microphone recorder (MediaRecorder -> AAC .m4a) ------------
     // WebView getUserMedia is unreliable on many Android builds, so the mic is
-    // recorded natively and handed to the web UI as a base64 WAV.
+    // recorded natively (MediaRecorder, the same API voice-recorder apps use)
+    // and handed to the web UI as a base64 clip.
     private volatile boolean micRecording = false;
     private volatile int micGen = 0;
     private volatile String micToken = "";
-    private volatile byte[] micWav = null;
+    private volatile byte[] micBytes = null;
+    private volatile String micMime = "audio/mp4";
     private int pendingNativeMicSeconds = 0;
     private String pendingNativeMicToken = "";
 
@@ -344,134 +346,103 @@ public class MainActivity extends Activity {
     }
 
     String takeNativeMic() {
-        byte[] wav = micWav;
-        return wav == null ? "" : Base64.encodeToString(wav, Base64.NO_WRAP);
+        byte[] data = micBytes;
+        return data == null ? "" : Base64.encodeToString(data, Base64.NO_WRAP);
     }
 
     private void startNativeMic(final int seconds, final String token) {
         stopNativeMic(); // cancel any earlier recording
         final int gen = ++micGen;
         micToken = token;
-        micWav = null;
+        micBytes = null;
+        micMime = "audio/mp4";
         micRecording = true;
         Thread t = new Thread(() -> recordMicLoop(gen, seconds, token), "loi-mic");
         t.setDaemon(true);
         t.start();
     }
 
+    /**
+     * Records the microphone with MediaRecorder (AAC in an MP4 container) and
+     * polls getMaxAmplitude() for the live level meter. MediaRecorder is the
+     * recorder used by normal Android voice apps and keeps working on devices
+     * where raw AudioRecord reads can come back empty; the compressed 8 s clip
+     * is also ~10x smaller than PCM/WAV to send to AudD.
+     */
     private void recordMicLoop(int gen, int seconds, String token) {
         final int dur = Math.max(2, Math.min(10, seconds));
-        AudioRecord rec = null;
-        // 16 kHz mono is plenty for song recognition, keeps the WAV small
-        // (~256 KB for 8 s) and is supported by every Android device.
-        int rate = 16000;
+        MediaRecorder rec = null;
+        File out = new File(getCacheDir(), "loi-mic-" + gen + ".m4a");
         try {
-            int minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuf <= 0) {
-                rate = 44100;
-                minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            }
-            if (minBuf <= 0) throw new IllegalStateException("mic-unavailable");
-            int bufSize = Math.max(minBuf * 2, rate / 2);
-            rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
-            if (rec.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("mic-busy");
-            final int targetBytes = rate * dur * 2;
-            ByteArrayOutputStream pcm = new ByteArrayOutputStream(targetBytes + 1024);
-            short[] buf = new short[Math.max(800, rate / 25)]; // ~40 ms chunks
-            byte[] bytes = new byte[buf.length * 2];
-            rec.startRecording();
-            if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("mic-busy");
-            long deadline = SystemClock.elapsedRealtime() + dur * 1000L + 700;
+            if (out.exists()) out.delete();
+            rec = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC);
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            rec.setAudioChannels(1);
+            rec.setAudioSamplingRate(44100);
+            rec.setAudioEncodingBitRate(96000);
+            rec.setOutputFile(out.getAbsolutePath());
+            rec.prepare();
+            rec.start();
+            long deadline = SystemClock.elapsedRealtime() + dur * 1000L + 300;
             long lastLevel = 0;
-            double sumSq = 0;
-            long samples = 0;
-            // Non-blocking reads + hard deadline: if the microphone delivers no
-            // data (busy, blocked by the system, faulty hardware) the loop still
-            // ends on time and the UI gets an explicit error instead of hanging.
-            while (micRecording && micGen == gen && SystemClock.elapsedRealtime() < deadline && pcm.size() < targetBytes) {
-                int room = (targetBytes - pcm.size()) / 2;
-                int n;
-                try {
-                    n = rec.read(buf, 0, Math.min(buf.length, Math.max(1, room)), AudioRecord.READ_NON_BLOCKING);
-                } catch (Exception readErr) {
-                    break;
-                }
-                if (n < 0) break; // AudioRecord error code
-                if (n == 0) {
-                    try { Thread.sleep(8); } catch (InterruptedException ie) { break; }
-                    continue;
-                }
-                for (int i = 0; i < n; i++) {
-                    short v = buf[i];
-                    bytes[i * 2] = (byte) (v & 0xff);
-                    bytes[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
-                    double f = v / 32768.0;
-                    sumSq += f * f;
-                }
-                samples += n;
-                pcm.write(bytes, 0, n * 2);
+            double peak = 0;
+            while (micRecording && micGen == gen && SystemClock.elapsedRealtime() < deadline) {
                 long now = SystemClock.elapsedRealtime();
-                if (now - lastLevel >= 110) {
+                if (now - lastLevel >= 90) {
                     lastLevel = now;
-                    sendMicLevel(gen, Math.sqrt(sumSq / Math.max(1, samples)));
+                    int amp = 0;
+                    try { amp = rec.getMaxAmplitude(); } catch (Exception ignored) { }
+                    double level = Math.min(1.0, Math.max(0, amp) / 32767.0);
+                    if (level > peak) peak = level;
+                    sendMicLevel(gen, level);
                 }
+                try { Thread.sleep(20); } catch (InterruptedException ie) { break; }
             }
-            try { rec.stop(); } catch (Exception ignored) { }
-            if (micGen != gen) return; // cancelled or replaced by a newer recording
-            double rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
-            byte[] pcmBytes = pcm.toByteArray();
-            int frames = pcmBytes.length / 2;
-            micRecording = false;
-            if (frames < rate * dur / 3) {
-                notifyMicDone(token, false, samples == 0 ? "mic-no-audio" : "too-short", rms);
+            boolean cancelled = micGen != gen || !micRecording;
+            try { rec.stop(); } catch (Exception stopErr) { /* too short / no data */ }
+            try { rec.reset(); } catch (Exception ignored) { }
+            if (cancelled) {
+                try { out.delete(); } catch (Exception ignored) { }
                 return;
             }
-            micWav = buildWav(pcmBytes, rate, frames);
-            notifyMicDone(token, true, "", rms);
+            micRecording = false;
+            long size = out.exists() ? out.length() : 0;
+            byte[] data = null;
+            if (size >= 1200) {
+                try {
+                    FileInputStream fis = new FileInputStream(out);
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream((int) size);
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                    try { fis.close(); } catch (Exception ignored) { }
+                    data = bos.toByteArray();
+                } catch (Exception ignored) { }
+            }
+            try { out.delete(); } catch (Exception ignored) { }
+            if (data == null || data.length < 1200) {
+                notifyMicDone(token, false, "mic-no-audio", peak);
+                return;
+            }
+            micBytes = data;
+            micMime = "audio/mp4";
+            notifyMicDone(token, true, "", peak);
         } catch (Exception e) {
             if (micGen == gen) {
                 micRecording = false;
                 String msg = e.getMessage();
-                notifyMicDone(token, false, msg == null ? "mic-error" : msg, 0);
+                if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
+                if (msg.length() > 60) msg = msg.substring(0, 60);
+                notifyMicDone(token, false, "mic-error: " + msg, 0);
+                try { out.delete(); } catch (Exception ignored) { }
             }
         } finally {
             if (rec != null) {
                 try { rec.release(); } catch (Exception ignored) { }
             }
         }
-    }
-
-    private static byte[] buildWav(byte[] pcm, int rate, int frames) {
-        int dataLen = frames * 2;
-        byte[] wav = new byte[44 + dataLen];
-        int byteRate = rate * 2;
-        wav[0] = 'R'; wav[1] = 'I'; wav[2] = 'F'; wav[3] = 'F';
-        putIntLE(wav, 4, 36 + dataLen);
-        wav[8] = 'W'; wav[9] = 'A'; wav[10] = 'V'; wav[11] = 'E';
-        wav[12] = 'f'; wav[13] = 'm'; wav[14] = 't'; wav[15] = ' ';
-        putIntLE(wav, 16, 16);
-        putShortLE(wav, 20, 1); // PCM
-        putShortLE(wav, 22, 1); // mono
-        putIntLE(wav, 24, rate);
-        putIntLE(wav, 28, byteRate);
-        putShortLE(wav, 32, 2);
-        putShortLE(wav, 34, 16);
-        wav[36] = 'd'; wav[37] = 'a'; wav[38] = 't'; wav[39] = 'a';
-        putIntLE(wav, 40, dataLen);
-        System.arraycopy(pcm, 0, wav, 44, Math.min(pcm.length, dataLen));
-        return wav;
-    }
-
-    private static void putIntLE(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xff);
-        b[off + 1] = (byte) ((v >> 8) & 0xff);
-        b[off + 2] = (byte) ((v >> 16) & 0xff);
-        b[off + 3] = (byte) ((v >> 24) & 0xff);
-    }
-
-    private static void putShortLE(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xff);
-        b[off + 1] = (byte) ((v >> 8) & 0xff);
     }
 
     private void sendMicLevel(int gen, double rms) {
@@ -492,6 +463,7 @@ public class MainActivity extends Activity {
             info.put("ok", ok);
             info.put("error", error == null ? "" : error);
             info.put("rms", Math.round(rms * 10000.0) / 10000.0);
+            info.put("mime", ok ? micMime : "");
         } catch (Exception ignored) { }
         final String js = "window.__loiNative && window.__loiNative.micDone && window.__loiNative.micDone(" + info.toString() + ")";
         mainHandler.post(() -> {

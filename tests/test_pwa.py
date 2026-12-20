@@ -166,11 +166,16 @@ class AndroidPackagingTests(unittest.TestCase):
         bridge = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "LoiBridge.java").read_text(encoding="utf-8")
         android_js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
         app_js = (PUBLIC / "app.js").read_text(encoding="utf-8")
-        for needle in ("AudioRecord", "MediaRecorder.AudioSource.MIC", "buildWav", "requestNativeMic", "notifyMicDone",
-                       "REQ_NATIVE_MIC", "takeNativeMic", "sendMicLevel", "READ_NON_BLOCKING", "mic-no-audio"):
+        for needle in ("MediaRecorder", "MediaRecorder.AudioSource.MIC", "getMaxAmplitude", "requestNativeMic",
+                       "notifyMicDone", "REQ_NATIVE_MIC", "takeNativeMic", "sendMicLevel", "mic-no-audio", "audio/mp4"):
             self.assertIn(needle, activity)
-        for needle in ("nativeMicWatchdog", "Micro không phản hồi", "mic-no-audio"):
+        self.assertNotIn("new AudioRecord(", activity)  # raw AudioRecord proved silent on some devices
+        for needle in ("nativeMicWatchdog", "Micro không phản hồi", "mic-no-audio", "info.mime"):
             self.assertIn(needle, app_js)
+        # noisy video-title fallback exists in both Android JS backend and Windows server
+        self.assertIn("findFromNoisyTitle", android_js)
+        self.assertIn("titleCandidates", android_js)
+        self.assertIn("find_from_noisy_title", (ROOT / "server.py").read_text(encoding="utf-8"))
         for needle in ("recordMic", "stopMic", "takeMicRecording", "hasMicPermission", "supportedMusicApps"):
             self.assertIn(needle, bridge)
         for needle in ("micDone", "micLevel", "recordMic(seconds, token)", "supportedApps()"):

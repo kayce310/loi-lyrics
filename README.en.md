@@ -239,7 +239,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **49 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
+- **51 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
 - **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**.
 - **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: tests, `Loi.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: tests, `Loi-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
 

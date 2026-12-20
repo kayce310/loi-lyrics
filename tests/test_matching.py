@@ -350,6 +350,52 @@ class CustomLyricsTests(unittest.TestCase):
             server.lrclib_get_by_id = old_get
 
 
+class NoisyTitleTests(unittest.TestCase):
+    def test_strip_leading_fluff_and_candidates(self):
+        self.assertEqual(
+            server.strip_leading_fluff("Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu"),
+            "Anh Chưa Thương Em Đến Vậy Đâu",
+        )
+        self.assertEqual(server.strip_leading_fluff("See Tình"), "See Tình")
+        self.assertTrue(server.looks_like_video_title("Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em..."))
+        self.assertFalse(server.looks_like_video_title("See Tình"))
+        cands = server.title_candidates("Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em...")
+        self.assertIn("Anh Chưa Thương Em Đến Vậy Đâu", cands)
+        self.assertIn("Rồi Em", cands)  # trailing truncation marker is dropped
+        self.assertFalse(any(c.endswith("...") or "…" in c for c in cands))
+
+    def test_noisy_title_finds_synced_song_inside_video_title(self):
+        title = "Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em..."
+        entries = {
+            "Anh Chưa Thương Em Đến Vậy Đâu": [
+                {"id": 2, "trackName": "Anh Chưa Thương Em Đến Vậy Đâu (Remix)", "artistName": "DJ", "albumName": "B",
+                 "duration": 300.0, "syncedLyrics": None, "plainLyrics": "no sync"},
+                {"id": 3, "trackName": "Anh Chưa Thương Em Đến Vậy Đâu", "artistName": "Long Version", "albumName": "C",
+                 "duration": 900.0, "syncedLyrics": "[00:01.00] too long", "plainLyrics": None},
+                {"id": 1, "trackName": "Anh Chưa Thương Em Đến Vậy Đâu", "artistName": "Myra Trần", "albumName": "A",
+                 "duration": 273.0, "syncedLyrics": "[00:01.00] hello\n[00:04.00] world", "plainLyrics": None},
+            ],
+        }
+        calls = []
+        old = server.lrclib_search_params
+
+        def fake(params):
+            calls.append(params)
+            return entries.get(params.get("track_name"), []) if "track_name" in params else []
+
+        server.lrclib_search_params = fake
+        try:
+            item = server.find_from_noisy_title("Vie Channel - MUSIC", title, 596)
+            self.assertIsNotNone(item)
+            self.assertEqual(item["id"], 1)  # synced, title fully inside the phrase, not longer than the 9:56 video
+            self.assertEqual(item["_confidence"], "medium")
+            self.assertTrue(any(c.get("track_name") == "Anh Chưa Thương Em Đến Vậy Đâu" for c in calls))
+            # a short normal title without any LRCLIB hits stays unmatched (and no containment hacks)
+            self.assertIsNone(server.find_from_noisy_title("Ca Sĩ", "Bài Hát Ngắn", 200))
+        finally:
+            server.lrclib_search_params = old
+
+
 class PlaylistTests(unittest.TestCase):
     SAMPLE = """Crying Over You - Những Ca Khúc Hay Nhất
 Đăng ký sub để được đón xem các clip mới nhất!

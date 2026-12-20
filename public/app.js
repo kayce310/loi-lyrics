@@ -1704,6 +1704,7 @@
     nativeMicToken = `${purpose}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     nativeMicPurpose = purpose;
     nativeRecording = true;
+    mic.levels = new Array(24).fill(0); // 24 bars; without this push/shift keeps length 1 (only 1 bar moved)
     if (purpose === 'test') setMicState('testing'); else setMicState('recording');
     mic.deadline = performance.now() + seconds * 1000;
     mic.durationMs = seconds * 1000;
@@ -1754,7 +1755,9 @@
       } else if (info.error === 'too-short') {
         setMicState('error', 'Không thu được âm thanh. Thử lại nhé.');
       } else {
-        setMicState('error', 'Không mở được micro trên thiết bị này. Có thể ứng dụng khác đang dùng micro — đóng bớt rồi thử lại nhé.');
+        const raw = String(info.error || '');
+        const detail = /^mic-error:\s*(.+)$/.test(raw) ? raw.replace(/^mic-error:\s*/, '').slice(0, 40) : '';
+        setMicState('error', `Không mở được micro trên thiết bị này${detail ? ` (${detail})` : ''}. Có thể ứng dụng khác đang dùng micro — đóng bớt rồi thử lại nhé.`);
       }
       return;
     }
@@ -1768,6 +1771,7 @@
       return;
     }
     const seq = ++mic.seq;
+    const mime = info.mime || 'audio/wav';
     setMicState('recognizing');
     try {
       const b64 = window.LoiHooks.takeMicRecording() || '';
@@ -1777,8 +1781,8 @@
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const res = await fetch('/api/recognize', {
         method: 'POST',
-        headers: { 'Content-Type': 'audio/wav' },
-        body: new Blob([bytes], { type: 'audio/wav' }),
+        headers: { 'Content-Type': mime },
+        body: new Blob([bytes], { type: mime }),
       });
       const data = await res.json();
       if (seq !== mic.seq || els.micOverlay.hidden) return;
@@ -1997,6 +2001,7 @@
   }
 
   function updateLevels(level) {
+    if (!Array.isArray(mic.levels) || mic.levels.length !== 24) mic.levels = new Array(24).fill(0);
     mic.levels.push(Math.min(1, level * 7));
     mic.levels.shift();
     const bars = els.micWave.children;
