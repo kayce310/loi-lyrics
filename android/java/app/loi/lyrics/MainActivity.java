@@ -137,6 +137,7 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // Never serve a stale bundled UI from WebView's HTTP cache after an app update.
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        try { webView.clearCache(true); } catch (Exception ignored) { }
         s.setTextZoom(100);
         s.setUserAgentString(s.getUserAgentString() + " LoiAndroid/1.0");
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);

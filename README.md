@@ -120,6 +120,8 @@ Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:start
 2. Mở **Lời**. Muốn *Nghe & đoán bài*: vào **Cài đặt** (bánh răng) dán token AudD (lấy miễn phí, có bản dùng thử tại [dashboard.audd.io](https://dashboard.audd.io/)) rồi bấm **Lưu cài đặt**.
 3. Khi được hỏi, cấp quyền **Micro** (cho nút nghe & đoán bài), **Hiển thị trên ứng dụng khác** (cho nút *Nổi lời*) và **Truy cập thông báo** (cho *Tự nhận nhạc đang phát*). Không bật cũng dùng được tìm lời, kho lời của bạn và chế độ tập trung.
 
+> **Cập nhật bản mới:** cài đè trực tiếp lên bản cũ (cùng tên gói + cùng khoá ký) — token AudD, kho lời của bạn, lịch sử *Gần đây* và các quyền đã cấp được giữ nguyên. Từ bản 1.6.5, Lời đọc media session trực tiếp từ hệ thống nên tự nhận nhạc ngay cả khi ROM quên gắn lại dịch vụ sau khi cài đè; nếu màn hình chính vẫn hiện nút **“Cấp lại quyền tự nhận nhạc”**, bấm vào đó rồi tắt–bật lại “Lời” trong danh sách Truy cập thông báo (không cần gỡ app).
+
 ### Chạy từ mã nguồn (Windows)
 
 Yêu cầu Python 3.9+ (chỉ dùng thư viện chuẩn, không cần cài thêm gói):

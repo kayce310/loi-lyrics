@@ -49,6 +49,17 @@ import java.util.regex.Pattern;
  * re-reads metadata / active controllers, so missed callbacks on aggressive
  * ROMs cannot leave the app stuck without a song.
  *
+ * Update-proof reading
+ * --------------------
+ * snapshotJson() also asks MediaSessionManager.getActiveSessions() directly
+ * for our own NotificationListenerService component on every UI poll. That call
+ * only needs the "Notification access" grant in system settings, NOT a live
+ * bound listener instance. Some ROMs forget to re-bind a notification listener
+ * after an over-the-top app update (the permission looks granted, but
+ * onListenerConnected never runs and the old code showed no song until the app
+ * was uninstalled and reinstalled); the direct read keeps working right away,
+ * and a throttled requestRebind() nudges the system to bind the service too.
+ *
  * Privacy / permission scope
  * --------------------------
  * Android only offers one system switch ("Notification access") and it is
@@ -315,6 +326,9 @@ public class MediaSessionService extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        // "enabled" only means the listener service is bound. Even if reading
+        // the active sessions fails right now (some ROMs refuse until a moment
+        // later), snapshotJson()'s direct read and the heartbeat keep trying.
         enabled = true;
         try {
             msm = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
@@ -322,9 +336,7 @@ public class MediaSessionService extends NotificationListenerService {
                 msm.addOnActiveSessionsChangedListener(this::attach, me(), handler);
                 attach(msm.getActiveSessions(me()));
             }
-        } catch (Exception e) {
-            enabled = false;
-        }
+        } catch (Exception ignored) { }
         handler.removeCallbacks(heartbeat);
         heartbeatTick = 0;
         handler.postDelayed(heartbeat, 2000);
@@ -383,9 +395,9 @@ public class MediaSessionService extends NotificationListenerService {
         refresh();
     }
 
-    private String appLabel(String pkg) {
+    private static String appLabel(Context ctx, String pkg) {
         try {
-            PackageManager pm = getPackageManager();
+            PackageManager pm = ctx.getPackageManager();
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             String label = labelOf(pm, ai, pkg);
             if (!label.isEmpty()) return label;
@@ -395,7 +407,7 @@ public class MediaSessionService extends NotificationListenerService {
         return Character.toUpperCase(last.charAt(0)) + last.substring(1);
     }
 
-    private String artToDataUrl(Bitmap bmp) {
+    private static String artToDataUrl(Bitmap bmp) {
         if (bmp == null) return null;
         try {
             int w = bmp.getWidth();
@@ -415,58 +427,81 @@ public class MediaSessionService extends NotificationListenerService {
         }
     }
 
+    /** Reads one MediaController into a Snap (null when it is a blocked app or has no title). */
+    private static Snap snapFromController(Context ctx, MediaController c) {
+        if (c == null) return null;
+        String pkg = c.getPackageName();
+        if (isBlockedPackage(ctx, pkg)) return null;
+        MediaMetadata m = c.getMetadata();
+        PlaybackState st = c.getPlaybackState();
+        if (m == null) return null;
+        CharSequence t = m.getText(MediaMetadata.METADATA_KEY_TITLE);
+        if (t == null) t = m.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+        String title = t == null ? "" : t.toString().trim();
+        if (title.isEmpty()) return null;
+
+        Snap s = new Snap();
+        s.pkg = pkg;
+        s.key = "local:and-" + pkg;
+        s.app = appLabel(ctx, pkg);
+        s.title = title;
+        CharSequence ar = m.getText(MediaMetadata.METADATA_KEY_ARTIST);
+        if (ar == null) ar = m.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+        if (ar == null) ar = m.getText(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        s.artist = ar == null ? "" : ar.toString().trim();
+        if ("null".equals(s.artist)) s.artist = "";
+        CharSequence al = m.getText(MediaMetadata.METADATA_KEY_ALBUM);
+        s.album = al == null ? "" : al.toString().trim();
+        long dur = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        s.duration = dur > 0 ? dur / 1000.0 : 0;
+        Bitmap art = null;
+        try { art = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART); } catch (Exception ignored) { }
+        if (art == null) {
+            try { art = m.getBitmap(MediaMetadata.METADATA_KEY_ART); } catch (Exception ignored) { }
+        }
+        if (art == null) {
+            try { art = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON); } catch (Exception ignored) { }
+        }
+        s.art = artToDataUrl(art);
+
+        s.speed = 1.0;
+        s.refAt = SystemClock.elapsedRealtime();
+        if (st != null) {
+            s.playing = st.getState() == PlaybackState.STATE_PLAYING;
+            double sp = st.getPlaybackSpeed();
+            s.speed = sp > 0 ? sp : 1.0;
+            double pos = Math.max(0, st.getPosition()) / 1000.0;
+            if (s.playing && st.getLastPositionUpdateTime() > 0) {
+                long dt = s.refAt - st.getLastPositionUpdateTime();
+                if (dt > 0) pos += dt * s.speed / 1000.0;
+            }
+            s.position = Math.max(0, pos);
+        }
+        return s;
+    }
+
+    private static JSONObject snapJson(Snap s, long now) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("id", s.key);
+        o.put("app", s.app);
+        o.put("title", s.title);
+        o.put("artist", s.artist);
+        o.put("album", s.album);
+        o.put("art", s.art == null ? JSONObject.NULL : s.art);
+        o.put("isPlaying", s.playing);
+        double pos = s.position + (s.playing ? Math.max(0, now - s.refAt) * s.speed / 1000.0 : 0);
+        if (s.duration > 0 && pos > s.duration) pos = s.duration;
+        o.put("position", pos);
+        if (s.duration > 0) o.put("duration", s.duration);
+        return o;
+    }
+
     private void refresh() {
         List<Snap> out = new ArrayList<>();
         for (MediaController c : controllers) {
             try {
-                if (isBlockedPackage(this, c.getPackageName())) continue;
-                MediaMetadata m = c.getMetadata();
-                PlaybackState st = c.getPlaybackState();
-                if (m == null) continue;
-                CharSequence t = m.getText(MediaMetadata.METADATA_KEY_TITLE);
-                if (t == null) t = m.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
-                String title = t == null ? "" : t.toString().trim();
-                if (title.isEmpty()) continue;
-
-                Snap s = new Snap();
-                String pkg = c.getPackageName();
-                s.pkg = pkg;
-                s.key = "local:and-" + pkg;
-                s.app = appLabel(pkg);
-                s.title = title;
-                CharSequence ar = m.getText(MediaMetadata.METADATA_KEY_ARTIST);
-                if (ar == null) ar = m.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                if (ar == null) ar = m.getText(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
-                s.artist = ar == null ? "" : ar.toString().trim();
-                if ("null".equals(s.artist)) s.artist = "";
-                CharSequence al = m.getText(MediaMetadata.METADATA_KEY_ALBUM);
-                s.album = al == null ? "" : al.toString().trim();
-                long dur = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-                s.duration = dur > 0 ? dur / 1000.0 : 0;
-                Bitmap art = null;
-                try { art = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART); } catch (Exception ignored) { }
-                if (art == null) {
-                    try { art = m.getBitmap(MediaMetadata.METADATA_KEY_ART); } catch (Exception ignored) { }
-                }
-                if (art == null) {
-                    try { art = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON); } catch (Exception ignored) { }
-                }
-                s.art = artToDataUrl(art);
-
-                s.speed = 1.0;
-                s.refAt = SystemClock.elapsedRealtime();
-                if (st != null) {
-                    s.playing = st.getState() == PlaybackState.STATE_PLAYING;
-                    double sp = st.getPlaybackSpeed();
-                    s.speed = sp > 0 ? sp : 1.0;
-                    double pos = Math.max(0, st.getPosition()) / 1000.0;
-                    if (s.playing && st.getLastPositionUpdateTime() > 0) {
-                        long dt = s.refAt - st.getLastPositionUpdateTime();
-                        if (dt > 0) pos += dt * s.speed / 1000.0;
-                    }
-                    s.position = Math.max(0, pos);
-                }
-                out.add(s);
+                Snap s = snapFromController(this, c);
+                if (s != null) out.add(s);
             } catch (Exception ignored) { }
         }
         SNAPS.clear();
@@ -484,38 +519,85 @@ public class MediaSessionService extends NotificationListenerService {
         }
     }
 
+    // Direct read of the system's active sessions. Reading here does NOT depend
+    // on the NotificationListenerService instance being bound: as long as the
+    // "Notification access" grant is in the system settings for our component,
+    // MediaSessionManager.getActiveSessions() returns the controllers. This is
+    // what makes auto-detect work right after an over-the-top app update on
+    // ROMs that forget to rebind the listener service.
+    private static final Object LIVE_LOCK = new Object();
+    private static long liveAt = 0;
+    private static long lastRebindAt = 0;
+    private static boolean liveAccess = false;
+    private static boolean liveOk = false;
+    private static JSONArray liveSessions = null;
+
     /**
      * JSON for the JavaScript bridge:
-     * { enabled, connected, sessions: [{ id, app, title, artist, album, art, isPlaying, position, duration }] }
+     * { enabled, connected, live, sessions: [{ id, app, title, artist, album, art, isPlaying, position, duration }] }
      * enabled   = the user granted notification access (system setting)
-     * connected = the media listener service is bound right now
+     * connected = sessions can be read right now (direct query or bound listener)
      */
     static String snapshotJson(Context ctx) {
-        JSONObject root = new JSONObject();
-        try {
+        synchronized (LIVE_LOCK) {
+            long nowMs = SystemClock.elapsedRealtime();
             boolean access = notificationAccessGranted(ctx);
-            root.put("enabled", access);
-            root.put("connected", enabled && access);
-            JSONArray arr = new JSONArray();
-            long now = SystemClock.elapsedRealtime();
-            for (Snap s : SNAPS) {
-                if (isBlockedPackage(ctx, s.pkg)) continue;
-                JSONObject o = new JSONObject();
-                o.put("id", s.key);
-                o.put("app", s.app);
-                o.put("title", s.title);
-                o.put("artist", s.artist);
-                o.put("album", s.album);
-                o.put("art", s.art == null ? JSONObject.NULL : s.art);
-                o.put("isPlaying", s.playing);
-                double pos = s.position + (s.playing ? Math.max(0, now - s.refAt) * s.speed / 1000.0 : 0);
-                if (s.duration > 0 && pos > s.duration) pos = s.duration;
-                o.put("position", pos);
-                if (s.duration > 0) o.put("duration", s.duration);
-                arr.put(o);
+            if (liveAt == 0 || nowMs - liveAt > 350 || liveAccess != access) {
+                liveAccess = access;
+                liveAt = nowMs;
+                liveOk = false;
+                liveSessions = null;
+                if (access) {
+                    try {
+                        MediaSessionManager msm = (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+                        if (msm != null) {
+                            List<MediaController> list = msm.getActiveSessions(new ComponentName(ctx, MediaSessionService.class));
+                            JSONArray arr = new JSONArray();
+                            long now = SystemClock.elapsedRealtime();
+                            if (list != null) {
+                                for (MediaController c : list) {
+                                    try {
+                                        Snap s = snapFromController(ctx, c);
+                                        if (s != null) arr.put(snapJson(s, now));
+                                    } catch (Exception ignored) { }
+                                }
+                            }
+                            liveSessions = arr;
+                            liveOk = true;
+                        }
+                    } catch (Exception e) {
+                        liveOk = false; // access listed but the system refuses direct reads
+                        // Ask the system (throttled) to re-bind our listener service;
+                        // this repairs a stale binding left over from an app update.
+                        if (nowMs - lastRebindAt > 8000) {
+                            lastRebindAt = nowMs;
+                            try {
+                                NotificationListenerService.requestRebind(new ComponentName(ctx, MediaSessionService.class));
+                            } catch (Exception ignored) { }
+                        }
+                    }
+                }
             }
-            root.put("sessions", arr);
-        } catch (Exception ignored) { }
-        return root.toString();
+            JSONArray arr = liveSessions;
+            boolean ok = liveOk;
+            if (!ok) {
+                // fall back to sessions collected by the bound listener service
+                arr = new JSONArray();
+                long now = SystemClock.elapsedRealtime();
+                for (Snap s : SNAPS) {
+                    try {
+                        if (!isBlockedPackage(ctx, s.pkg)) arr.put(snapJson(s, now));
+                    } catch (Exception ignored) { }
+                }
+            }
+            JSONObject root = new JSONObject();
+            try {
+                root.put("enabled", access);
+                root.put("connected", (enabled && access) || liveOk);
+                root.put("live", liveOk);
+                root.put("sessions", arr);
+            } catch (Exception ignored) { }
+            return root.toString();
+        }
     }
 }

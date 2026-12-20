@@ -156,20 +156,36 @@ class AndroidPackagingTests(unittest.TestCase):
         self.assertIn("static boolean isBlockedPackage(Context ctx, String pkg)", svc)
         self.assertIn("SOCIAL_PKG_RE", svc)
         self.assertIn("KNOWN_SOCIAL", svc)
-        self.assertEqual(svc.count("if (isBlockedPackage(this, c.getPackageName())) continue;"), 2)  # attach + refresh
+        self.assertIn("if (isBlockedPackage(this, c.getPackageName())) continue;", svc)  # attach
+        self.assertIn("if (isBlockedPackage(ctx, pkg)) return null;", svc)  # snapFromController
         self.assertNotIn("isSupportedPackage(this, c.getPackageName())", svc)
-        # resync heartbeat + rebind on app start recover from dropped callbacks
+        # Direct MediaSessionManager read does not depend on a bound listener
+        # instance, so an over-the-top app update that leaves the permission
+        # granted but the listener unbound still detects music immediately.
+        self.assertIn("private static final Object LIVE_LOCK", svc)
+        self.assertIn("getActiveSessions(new ComponentName(ctx, MediaSessionService.class))", svc)
+        self.assertIn("NotificationListenerService.requestRebind(new ComponentName(ctx, MediaSessionService.class))", svc)
+        self.assertIn("snapFromController", svc)
+        self.assertIn("static String snapshotJson(Context ctx)", svc)
+        # resync heartbeat + rebind recover from dropped callbacks
         self.assertIn("private final Runnable heartbeat", svc)
         self.assertIn("controllersChanged", svc)
         self.assertIn('root.put("enabled", access);', svc)
-        self.assertIn('root.put("connected", enabled && access);', svc)
+        self.assertIn('root.put("connected", (enabled && access) || liveOk);', svc)
+        self.assertIn('root.put("live", liveOk);', svc)
         activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
         self.assertIn("NotificationListenerService.requestRebind", activity)
+        self.assertIn("webView.clearCache(true)", activity)
         android_js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
         self.assertIn("mediaConnected", android_js)
+        self.assertIn("getRegistrations", android_js)  # unregister any stale SW left by an older build
+        self.assertIn("caches.delete", android_js)
+        self.assertIn("n.live", android_js)
         app_js = (PUBLIC / "app.js").read_text(encoding="utf-8")
         self.assertIn("status.mediaConnected !== false", app_js)
         self.assertIn("Chưa kết nối", app_js)
+        self.assertIn("Cấp lại quyền tự nhận nhạc", app_js)
+        self.assertIn("chưa kết nối lại sau cập nhật", app_js)
 
     def test_android_native_microphone_pipeline(self):
         activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")

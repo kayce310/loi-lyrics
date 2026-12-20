@@ -253,7 +253,8 @@
     if (!cur || state.track || state.pinned || !state.idleRendered) return;
     const platformChanged = cur.platform !== (prev && prev.platform);
     const accessChanged = !!cur.notificationAccess !== !!(prev && prev.notificationAccess);
-    if (platformChanged || accessChanged) {
+    const connChanged = !!cur.mediaConnected !== !!(prev && prev.mediaConnected);
+    if (platformChanged || accessChanged || connChanged) {
       resetView();
       renderIdle();
     }
@@ -415,10 +416,14 @@
         ? { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> đã sẵn sàng — bấm nút micro, đưa máy lại gần loa khoảng 8 giây.' }
         : { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> cần token AudD (miễn phí có bản dùng thử). <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
       rows.push({ icon: '🔎', html: '<b>Tìm lời nhanh</b> để hát theo — gõ tên bài hoặc ca sĩ, có lời đồng bộ là hát được ngay.' });
-      if (s.notificationAccess) {
+      const mediaOn = !!s.notificationAccess && s.mediaConnected !== false;
+      if (mediaOn) {
         rows.push({ icon: '🎵', html: '<b>Tự nhận bài đang phát</b> đang bật — chỉ đọc app nhạc &amp; trình duyệt (Spotify, YouTube Music…), không đọc tin nhắn hay mạng xã hội.' });
       } else if (window.LoiHooks) {
-        rows.push({ icon: '🎵', html: '<b>Tự hiện lời khi phát nhạc</b> trên app nhạc &amp; trình duyệt — không đọc tin nhắn, mạng xã hội. <button type="button" class="link-inline" data-media-access>Bật quyền truy cập thông báo</button>' });
+        const stale = !!s.notificationAccess;
+        rows.push({ icon: '🎵', html: stale
+          ? '<b>Tự nhận bài đang phát</b> chưa kết nối lại sau cập nhật — bấm để cấp lại quyền. <button type="button" class="link-inline" data-media-access>Cấp lại quyền</button>'
+          : '<b>Tự hiện lời khi phát nhạc</b> trên app nhạc &amp; trình duyệt — không đọc tin nhắn, mạng xã hội. <button type="button" class="link-inline" data-media-access>Bật quyền truy cập thông báo</button>' });
       }
       els.hintPanel.hidden = false;
       els.hintList.innerHTML = '';
@@ -494,7 +499,7 @@
       ? 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát (media session) của app nhạc & trình duyệt, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.'
       : (connected
         ? 'Đang bật & đã kết nối. Lời đọc media session của app nhạc & trình duyệt (kể cả Spotify, YouTube, YouTube Music, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…) — không bao giờ đọc tin nhắn hay mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram…). Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời → Truy cập thông báo.'
-        : 'Quyền đã được cấp nhưng dịch vụ đọc nhạc chưa kết nối. Bấm “Mở cài đặt quyền”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo (hoặc khởi động lại ứng dụng) để kết nối lại.');
+        : 'Quyền đã được cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Mở cài đặt quyền”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo (hoặc khởi động lại ứng dụng) để kết nối lại.');
     if (!els.androidSupportedApps) return;
     if (!els.androidSupportedApps.dataset.filled && window.LoiHooks && typeof window.LoiHooks.supportedApps === 'function') {
       let apps = [];
@@ -957,19 +962,26 @@
     state.lines = [];
     syncOverlay();
     if (android) {
+      const access = !!s.notificationAccess;
+      const connected = !access || s.mediaConnected !== false;
       const actions = [
         { label: 'Nghe & đoán bài', run: () => openMic(), primary: true },
         { label: 'Tìm bài hát', run: () => openSearch('') },
       ];
-      if (!s.notificationAccess && window.LoiHooks) {
-        actions.push({ label: 'Tự nhận nhạc đang phát', run: () => window.LoiHooks.openNotificationAccess() });
+      if ((!access || !connected) && window.LoiHooks) {
+        actions.push({
+          label: access ? 'Cấp lại quyền tự nhận nhạc' : 'Tự nhận nhạc đang phát',
+          run: () => window.LoiHooks.openNotificationAccess(),
+        });
       }
       renderLyricsEmpty({
         icon: '🎤',
         title: 'Nghe bài gì, hát bài đó',
-        text: s.notificationAccess
-          ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát (chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội). Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
-          : 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại — chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội.',
+        text: !access
+          ? 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại — chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội.'
+          : (connected
+            ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát (chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội). Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
+            : 'Quyền truy cập thông báo đã cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Cấp lại quyền tự nhận nhạc”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo để tự hiện lời khi phát nhạc.'),
         actions,
       });
     } else {

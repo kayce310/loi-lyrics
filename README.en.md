@@ -78,7 +78,7 @@
 
 - **Identify songs around you** — tap the microphone, record 8 seconds, Lời identifies title + artist and fetches synced lyrics.
 - **Quick lyrics lookup for singing along** — type a song or artist and get synced lyrics; *Recent* history for quick access; launcher shortcuts **Find lyrics** and **Sing now**.
-- **Automatic lyrics for phone playback** — after granting notification access once, Lời reads *only* media sessions of **music apps and browsers** (Spotify, YouTube Music, YouTube, Zing MP3, music players, Chrome, Cốc Cốc…); it **never reads messages, social notifications** or any other app. The allowed apps on your phone are listed in Settings. Multiple sources get preference and automatic fallback.
+- **Automatic lyrics for phone playback** — after granting notification access once, Lời reads media sessions of **every music app and browser** (Spotify, YouTube Music, YouTube, Zing MP3, music players, Chrome, Cốc Cốc…, modded clients too) and **never reads notification content, messages or social apps**. It queries the system's active sessions directly, so auto-detect keeps working right after installing an update over the old version. Multiple sources get preference and automatic fallback.
 - **Singing & livestream mode** — full-screen focus mode (screen kept awake) and **Float lyrics**: a draggable lyric overlay on top of other apps that follows playback or steps manually — handy for livestreams, recording videos and karaoke.
 - **Your own lyrics**, **copy lyrics**, a dark one-handed UI. Details: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
 

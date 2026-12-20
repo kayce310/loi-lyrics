@@ -1116,7 +1116,10 @@
     setKeepAwake(on) { try { N.keepAwake(!!on); } catch (e) { /* ignore */ } },
     copy(text) { N.copy(String(text || '')); },
     openNotificationAccess() { try { N.openNotificationAccess(); } catch (e) { /* ignore */ } },
-    mediaEnabled() { return !!nativeNow().enabled; },
+    mediaEnabled() {
+      const n = nativeNow();
+      return !!((n.enabled && n.connected !== false) || n.live);
+    },
     // Native microphone recorder (AudioRecord -> WAV). More reliable than
     // WebView getUserMedia on Android; callbacks arrive through __loiNative.
     hasMicPermission() { try { return !!(N.hasMicPermission && N.hasMicPermission()); } catch (e) { return false; } },
@@ -1149,10 +1152,23 @@
     }, true);
   } catch (e) { /* ignore */ }
 
-  // The bundled shell is already offline; skip registering a service worker.
+  // The bundled shell is already offline; never register a service worker in
+  // the app, and remove any registration left over from an older build — a
+  // stale service worker could keep serving old JS after an over-the-top
+  // app update (only a clean uninstall would fix that otherwise).
   try {
     if (navigator.serviceWorker) {
       navigator.serviceWorker.register = function () { return Promise.reject(new Error('sw disabled in app')); };
+      if (navigator.serviceWorker.getRegistrations) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          (regs || []).forEach(function (r) { try { r.unregister(); } catch (e) { /* ignore */ } });
+        }).catch(function () {});
+      }
+    }
+    if (window.caches && caches.keys) {
+      caches.keys().then(function (keys) {
+        (keys || []).forEach(function (k) { try { caches.delete(k); } catch (e) { /* ignore */ } });
+      }).catch(function () {});
     }
   } catch (e) { /* ignore */ }
 })();

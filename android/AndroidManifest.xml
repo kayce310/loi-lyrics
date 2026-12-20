@@ -9,13 +9,14 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Package visibility (Android 11+): MediaSessionService may only read
-         media sessions of music apps and browsers, so we declare just those.
+    <!-- Package visibility (Android 11+): used only to label music apps and
+         browsers in the in-app settings explanation.
          - https VIEW/BROWSABLE: lets us recognise installed browsers.
-         - MAIN/LAUNCHER: lets us list installed music apps (label + icon) for
-           the in-app "allowed apps" list and filter their media sessions.
+         - MAIN/LAUNCHER: lets us list installed music apps (label + icon).
          - explicit music packages: recognised even without a launcher entry.
-         No messaging / social package is declared or read. -->
+         Media sessions themselves are read from every active session except
+         messaging / social apps (deny-list); notification content is never
+         read and no messaging / social package is declared or read. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -79,9 +80,8 @@
              Zing MP3, music players, browser tabs...). The user turns this on
              once in system settings ("Notification access"). Lời never reads
              notification content: MediaSessionService does not override
-             onNotificationPosted and only listens to media sessions of an
-             allow-list of music apps + browsers (messages / social apps are
-             excluded before any metadata is touched). -->
+             onNotificationPosted and only reads media sessions (messages /
+             social apps are skipped before any metadata is touched). -->
         <service
             android:name=".MediaSessionService"
             android:exported="true"
