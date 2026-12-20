@@ -130,7 +130,7 @@ def call_bt(bt, name, args, quiet=False):
     return run(["cmd", "/c", name + ".bat"] + args, cwd=bt, quiet=quiet)
 
 
-def prepare_assets():
+def prepare_assets(version_code):
     web = BUILD / "assets" / "web"
     if web.exists():
         shutil.rmtree(web)
@@ -144,6 +144,10 @@ def prepare_assets():
         raise SystemExit("public/index.html no longer contains the app.js script tag")
     if '<script src="/android.js"></script>' not in html:
         html = html.replace(marker, '<script src="/android.js"></script>\n  ' + marker, 1)
+    # Cache-bust the sub-resources with the versionCode: after an app update
+    # WebView always fetches fresh JS/CSS instead of a cached copy.
+    for asset in ("/style.css", "/app.js", "/android.js"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={version_code}"')
     index.write_text(html, encoding="utf-8")
 
 
@@ -201,7 +205,7 @@ def main():
         (BUILD / sub).mkdir(parents=True, exist_ok=True)
 
     # 1) web assets + android.js injection
-    prepare_assets()
+    prepare_assets(args.version_code)
     log("web assets bundled from public/ + android/web/android.js")
 
     # 2) resources + manifest -> base APK (generates R.java)

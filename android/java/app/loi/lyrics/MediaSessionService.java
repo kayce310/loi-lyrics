@@ -84,7 +84,8 @@ public class MediaSessionService extends NotificationListenerService {
     private static final Set<String> KNOWN_SOCIAL = new HashSet<>(Arrays.asList(
             "com.facebook.katana", "com.facebook.orca", "com.facebook.lite", "com.facebook.mlite",
             "com.zing.zalo", "com.zing.zalo.zinstant", "com.instagram.android", "com.zhiliaoapp.musically",
-            "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go", "com.whatsapp", "com.whatsapp.w4b",
+            "com.ss.android.ugc.trill", "com.ss.android.ugc.aweme", "com.zhiliaoapp.musically.go", "com.instagram.barcelona",
+            "com.whatsapp", "com.whatsapp.w4b",
             "org.telegram.messenger", "org.telegram.plus", "org.telegram.messenger.web", "com.viber.voip",
             "com.twitter.android", "com.x.android", "com.snapchat.android", "com.reddit.frontpage", "com.discord",
             "com.linkedin.android", "com.google.android.talk", "com.microsoft.teams", "com.skype.raider",
@@ -112,6 +113,9 @@ public class MediaSessionService extends NotificationListenerService {
     private static final Pattern SOCIAL_LABEL = Pattern.compile(
             "(?iu)facebook|messenger|zalo|instagram|tiktok|telegram|whatsapp|viber|wechat|threads|twitter|snapchat|reddit|linkedin|discord|skype|teams|slack|messag|tin nh[ắa]n|\\bsms\\b|kakao|signal|gmail|outlook|mail\\b|dialer|phone|danh b[ạa]");
     private static final Pattern SELF_MUSIC_RE = Pattern.compile("(?iu)nh[ạa]c|âm nhạc|music|mp3|player|radio|podcast");
+    /** Package-name fallback for apps Android 11+ hides from PackageManager lookups. */
+    private static final Pattern MUSIC_PKG_RE = Pattern.compile(
+            "(?i)(music|nhac|mp3|player|radio|podcast|zing|soundcloud|spotify|deezer|tidal|vlc|audiomack|nct|keeng|zingmp3)");
 
     private static final CopyOnWriteArrayList<Snap> SNAPS = new CopyOnWriteArrayList<>();
     private static volatile boolean enabled = false;
@@ -171,32 +175,53 @@ public class MediaSessionService extends NotificationListenerService {
         return out;
     }
 
-    private static boolean isBrowser(Context ctx, String pkg) {
-        if (pkg == null) return false;
-        Set<String> b = browsers(ctx);
-        if (!b.contains(pkg)) return false;
-        if (KNOWN_SOCIAL.contains(pkg)) return false;
+    /** Label of a package only when the OS lets us see it; null otherwise (never throws). */
+    private static String peekLabel(PackageManager pm, String pkg) {
         try {
-            PackageManager pm = ctx.getPackageManager();
-            String label = labelOf(pm, pm.getApplicationInfo(pkg, 0), pkg);
-            return !SOCIAL_LABEL.matcher(label).find();
+            return labelOf(pm, pm.getApplicationInfo(pkg, 0), pkg);
         } catch (Exception e) {
-            return false;
+            return null;
         }
     }
 
-    /** True only for music apps and browsers; messaging / social apps always return false. */
+    /**
+     * True only for music apps and browsers; messaging / social apps always return false.
+     *
+     * Android 11+ hides apps that are not declared in <queries>: PackageManager
+     * lookups for e.g. Spotify or YouTube Music can throw NameNotFoundException
+     * even though their MediaController tells us the package name. Known music
+     * packages and browsers are therefore recognised from their package name
+     * alone (no PackageManager call needed), and unknown music apps fall back to
+     * a package-name keyword match. Nothing is ever read from social / messaging
+     * packages — they are rejected by KNOWN_SOCIAL first.
+     */
     static boolean isSupportedPackage(Context ctx, String pkg) {
         if (pkg == null || pkg.equals(ctx.getPackageName())) return false;
         if (KNOWN_SOCIAL.contains(pkg)) return false;
+        if (KNOWN_MUSIC.contains(pkg)) return true;
+        if (browsers(ctx).contains(pkg)) return isBrowser(ctx, pkg);
         PackageManager pm = ctx.getPackageManager();
         try {
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             String label = labelOf(pm, ai, pkg);
             if (SOCIAL_LABEL.matcher(label).find()) return false;
             if (isMusicApp(pm, ai)) return true;
-        } catch (Exception ignored) { }
-        return isBrowser(ctx, pkg);
+        } catch (Exception e) {
+            // Not visible to us (Android 11+): rely on the package name only.
+            if (!pkg.startsWith("android") && !pkg.startsWith("com.android.systemui") && MUSIC_PKG_RE.matcher(pkg).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBrowser(Context ctx, String pkg) {
+        if (pkg == null || KNOWN_SOCIAL.contains(pkg)) return false;
+        Set<String> b = browsers(ctx);
+        if (!b.contains(pkg)) return false;
+        String label = peekLabel(ctx.getPackageManager(), pkg);
+        // Known browser package: trust it even if its label is hidden from us.
+        return label == null || !SOCIAL_LABEL.matcher(label).find();
     }
 
     /** Installed music apps + browsers, for the in-app explanation of what Lời can read. */
@@ -206,31 +231,52 @@ public class MediaSessionService extends NotificationListenerService {
         try {
             PackageManager pm = ctx.getPackageManager();
             String self = ctx.getPackageName();
-            for (String pkg : browsers(ctx)) {
-                if (pkg.equals(self) || KNOWN_SOCIAL.contains(pkg)) continue;
-                try {
-                    ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                    if (ai == null) continue;
-                    String label = labelOf(pm, ai, pkg);
-                    if (label.isEmpty() || SOCIAL_LABEL.matcher(label).find()) continue;
-                    if (!seen.add("b:" + label.toLowerCase(Locale.ROOT))) continue;
-                    JSONObject o = new JSONObject();
-                    o.put("name", label);
-                    o.put("kind", "browser");
-                    items.add(o);
-                } catch (Exception ignored) { }
-            }
-            List<ApplicationInfo> installed = pm.getInstalledApplications(0);
-            for (ApplicationInfo ai : installed) {
-                if (ai == null || ai.packageName == null || ai.packageName.equals(self)) continue;
-                if (ai.packageName.equals("android") || ai.packageName.startsWith("com.android.systemui")) continue;
-                if (!isMusicApp(pm, ai)) continue;
-                String label = labelOf(pm, ai, ai.packageName);
-                if (label.isEmpty() || !seen.add("m:" + label.toLowerCase(Locale.ROOT))) continue;
+
+            // Browsers: discovered through the https VIEW <queries> entry + known names.
+            List<String> browserPkgs = new ArrayList<>();
+            try {
+                Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"));
+                probe.addCategory(Intent.CATEGORY_BROWSABLE);
+                for (ResolveInfo ri : pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)) {
+                    if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        browserPkgs.add(ri.activityInfo.packageName);
+                    }
+                }
+            } catch (Exception ignored) { }
+            for (String pkg : browsers(ctx)) if (!browserPkgs.contains(pkg)) browserPkgs.add(pkg);
+            for (String pkg : browserPkgs) {
+                if (pkg == null || pkg.equals(self) || KNOWN_SOCIAL.contains(pkg)) continue;
+                String label = peekLabel(pm, pkg);
+                if (label == null || label.isEmpty() || SOCIAL_LABEL.matcher(label).find()) continue;
+                if (!seen.add("b:" + label.toLowerCase(Locale.ROOT))) continue;
                 JSONObject o = new JSONObject();
                 o.put("name", label);
-                o.put("kind", "music");
+                o.put("kind", "browser");
                 items.add(o);
+            }
+
+            // Music apps: launcher activities are visible via the MAIN/LAUNCHER <queries> entry.
+            Intent launcher = new Intent(Intent.ACTION_MAIN);
+            launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
+                try {
+                    if (ri == null || ri.activityInfo == null) continue;
+                    ApplicationInfo ai = ri.activityInfo.applicationInfo;
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg == null || ai == null) {
+                        if (pkg == null) continue;
+                        ai = pm.getApplicationInfo(pkg, 0);
+                    }
+                    if (pkg.equals(self) || pkg.equals("android") || pkg.startsWith("com.android.systemui")) continue;
+                    if (KNOWN_SOCIAL.contains(pkg)) continue;
+                    if (!isMusicApp(pm, ai)) continue;
+                    String label = labelOf(pm, ai, pkg);
+                    if (label.isEmpty() || !seen.add("m:" + label.toLowerCase(Locale.ROOT))) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("name", label);
+                    o.put("kind", "music");
+                    items.add(o);
+                } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
         Collections.sort(items, new Comparator<JSONObject>() {
@@ -408,11 +454,16 @@ public class MediaSessionService extends NotificationListenerService {
         }
     }
 
-    /** JSON for the JavaScript bridge: { enabled, sessions: [{ id, app, title, artist, album, art, isPlaying, position, duration }] } */
+    /** JSON for the JavaScript bridge: { enabled, connected, sessions: [{ id, app, title, artist, album, art, isPlaying, position, duration }] } */
     static String snapshotJson(Context ctx) {
         JSONObject root = new JSONObject();
         try {
-            root.put("enabled", enabled && notificationAccessGranted(ctx));
+            boolean access = notificationAccessGranted(ctx);
+            // "enabled" reflects the permission the user granted (so the UI never
+            // keeps asking after it is on); "connected" tells whether the media
+            // listener service is bound right now.
+            root.put("enabled", access);
+            root.put("connected", enabled && access);
             JSONArray arr = new JSONArray();
             long now = SystemClock.elapsedRealtime();
             for (Snap s : SNAPS) {

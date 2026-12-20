@@ -122,7 +122,8 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // Never serve a stale bundled UI from WebView's HTTP cache after an app update.
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setTextZoom(100);
         s.setUserAgentString(s.getUserAgentString() + " LoiAndroid/1.0");
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -159,20 +160,50 @@ public class MainActivity extends Activity {
         webView.loadUrl(urlForIntent(getIntent()));
     }
 
+    private String versionQuery() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return "v=" + code;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Bundled page URL with the app version in the query string. A fresh URL for
+     * every app update guarantees WebView never reuses cached HTML/JS from an
+     * older version (the origin stays https://appassets.local so localStorage —
+     * token, own lyrics — is preserved).
+     */
+    private String startUrl(String extraQuery) {
+        StringBuilder sb = new StringBuilder(START_URL);
+        String v = versionQuery();
+        boolean first = true;
+        if (!v.isEmpty()) {
+            sb.append('?').append(v);
+            first = false;
+        }
+        if (extraQuery != null && !extraQuery.isEmpty()) {
+            sb.append(first ? '?' : '&').append(extraQuery);
+        }
+        return sb.toString();
+    }
+
     private String urlForIntent(Intent intent) {
         try {
             if (intent != null) {
                 String action = intent.getAction();
-                if (ACTION_SEARCH.equals(action)) return START_URL + "?action=search";
-                if (ACTION_FOCUS.equals(action)) return START_URL + "?action=focus";
+                if (ACTION_SEARCH.equals(action)) return startUrl("action=search");
+                if (ACTION_FOCUS.equals(action)) return startUrl("action=focus");
                 Uri data = intent.getData();
                 if (data != null && APP_HOST.equals(data.getHost())) {
                     String q = data.getEncodedQuery();
-                    return START_URL + (q != null && !q.isEmpty() ? "?" + q : "");
+                    return startUrl(q);
                 }
             }
         } catch (Exception ignored) { }
-        return START_URL;
+        return startUrl(null);
     }
 
     @Override
@@ -233,7 +264,9 @@ public class MainActivity extends Activity {
             try { in.close(); } catch (Exception ignored) { }
             String mime = mimeFor(rel);
             Map<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-cache");
+            headers.put("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+            headers.put("Pragma", "no-cache");
+            headers.put("Expires", "0");
             headers.put("Access-Control-Allow-Origin", "*");
             headers.put("Content-Length", String.valueOf(data.length));
             String enc = (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("manifest")) ? "utf-8" : null;
@@ -329,11 +362,13 @@ public class MainActivity extends Activity {
     private void recordMicLoop(int gen, int seconds, String token) {
         final int dur = Math.max(2, Math.min(10, seconds));
         AudioRecord rec = null;
-        int rate = 44100;
+        // 16 kHz mono is plenty for song recognition, keeps the WAV small
+        // (~256 KB for 8 s) and is supported by every Android device.
+        int rate = 16000;
         try {
             int minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             if (minBuf <= 0) {
-                rate = 16000;
+                rate = 44100;
                 minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             }
             if (minBuf <= 0) throw new IllegalStateException("mic-unavailable");
@@ -342,17 +377,30 @@ public class MainActivity extends Activity {
             if (rec.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("mic-busy");
             final int targetBytes = rate * dur * 2;
             ByteArrayOutputStream pcm = new ByteArrayOutputStream(targetBytes + 1024);
-            short[] buf = new short[Math.max(1024, rate / 25)]; // ~40 ms chunks
+            short[] buf = new short[Math.max(800, rate / 25)]; // ~40 ms chunks
             byte[] bytes = new byte[buf.length * 2];
             rec.startRecording();
-            long deadline = SystemClock.elapsedRealtime() + dur * 1000L + 600;
+            if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("mic-busy");
+            long deadline = SystemClock.elapsedRealtime() + dur * 1000L + 700;
             long lastLevel = 0;
             double sumSq = 0;
             long samples = 0;
+            // Non-blocking reads + hard deadline: if the microphone delivers no
+            // data (busy, blocked by the system, faulty hardware) the loop still
+            // ends on time and the UI gets an explicit error instead of hanging.
             while (micRecording && micGen == gen && SystemClock.elapsedRealtime() < deadline && pcm.size() < targetBytes) {
-                int n = rec.read(buf, 0, Math.min(buf.length, (targetBytes - pcm.size()) / 2));
-                if (n < 0) break;
-                if (n == 0) continue;
+                int room = (targetBytes - pcm.size()) / 2;
+                int n;
+                try {
+                    n = rec.read(buf, 0, Math.min(buf.length, Math.max(1, room)), AudioRecord.READ_NON_BLOCKING);
+                } catch (Exception readErr) {
+                    break;
+                }
+                if (n < 0) break; // AudioRecord error code
+                if (n == 0) {
+                    try { Thread.sleep(8); } catch (InterruptedException ie) { break; }
+                    continue;
+                }
                 for (int i = 0; i < n; i++) {
                     short v = buf[i];
                     bytes[i * 2] = (byte) (v & 0xff);
@@ -375,7 +423,7 @@ public class MainActivity extends Activity {
             int frames = pcmBytes.length / 2;
             micRecording = false;
             if (frames < rate * dur / 3) {
-                notifyMicDone(token, false, "too-short", rms);
+                notifyMicDone(token, false, samples == 0 ? "mic-no-audio" : "too-short", rms);
                 return;
             }
             micWav = buildWav(pcmBytes, rate, frames);

@@ -9,14 +9,44 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Lets MediaSessionService recognise installed browsers (only used to
-         know which packages may be read as music sources; no web content). -->
+    <!-- Package visibility (Android 11+): MediaSessionService may only read
+         media sessions of music apps and browsers, so we declare just those.
+         - https VIEW/BROWSABLE: lets us recognise installed browsers.
+         - MAIN/LAUNCHER: lets us list installed music apps (label + icon) for
+           the in-app "allowed apps" list and filter their media sessions.
+         - explicit music packages: recognised even without a launcher entry.
+         No messaging / social package is declared or read. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.spotify.music" />
+        <package android:name="com.spotify.lite" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.soundcloud.android" />
+        <package android:name="com.apple.android.music" />
+        <package android:name="com.deezer.android.app" />
+        <package android:name="com.aspiro.tidal" />
+        <package android:name="org.videolan.vlc" />
+        <package android:name="com.vlc.android" />
+        <package android:name="com.zing.mp3" />
+        <package android:name="com.zing.zmp3" />
+        <package android:name="com.sec.android.app.music" />
+        <package android:name="com.samsung.android.app.music" />
+        <package android:name="com.miui.player" />
+        <package android:name="com.miui.music" />
+        <package android:name="com.heytap.music" />
+        <package android:name="com.huawei.music" />
+        <package android:name="com.android.mediacenter" />
+        <package android:name="com.amazon.mp3" />
+        <package android:name="com.audiomack" />
     </queries>
 
     <application

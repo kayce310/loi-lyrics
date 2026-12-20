@@ -137,14 +137,40 @@ class AndroidPackagingTests(unittest.TestCase):
         for pkg in ("com.facebook.katana", "com.zing.zalo", "com.zhiliaoapp.musically", "org.telegram.messenger"):
             self.assertIn(pkg, svc)
 
+    def test_android_updates_never_serve_stale_web_assets(self):
+        activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
+        build = (ROOT / "android" / "build_apk.py").read_text(encoding="utf-8")
+        self.assertIn("WebSettings.LOAD_NO_CACHE", activity)
+        self.assertIn("no-store, no-cache", activity)
+        self.assertIn("startUrl(", activity)
+        self.assertIn('?v=', build)  # versioned style.css / app.js / android.js URLs
+        self.assertIn("prepare_assets(args.version_code)", build)
+
+    def test_android_package_visibility_and_permission_truth(self):
+        manifest = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('android:name="com.spotify.music"', manifest)
+        self.assertIn("android.intent.category.LAUNCHER", manifest)
+        svc = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MediaSessionService.java").read_text(encoding="utf-8")
+        # known music packages / browsers are trusted without a PackageManager lookup
+        self.assertIn("if (KNOWN_MUSIC.contains(pkg)) return true;", svc)
+        self.assertIn("MUSIC_PKG_RE", svc)
+        self.assertIn("peekLabel", svc)
+        # permission state is reported from the system setting, not only from the binding state
+        self.assertIn('root.put("enabled", access);', svc)
+        self.assertIn('root.put("connected", enabled && access);', svc)
+        self.assertIn("ACTION_MAIN", svc)
+        self.assertIn("CATEGORY_LAUNCHER", svc)
+
     def test_android_native_microphone_pipeline(self):
         activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
         bridge = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "LoiBridge.java").read_text(encoding="utf-8")
         android_js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
         app_js = (PUBLIC / "app.js").read_text(encoding="utf-8")
         for needle in ("AudioRecord", "MediaRecorder.AudioSource.MIC", "buildWav", "requestNativeMic", "notifyMicDone",
-                       "REQ_NATIVE_MIC", "takeNativeMic", "sendMicLevel"):
+                       "REQ_NATIVE_MIC", "takeNativeMic", "sendMicLevel", "READ_NON_BLOCKING", "mic-no-audio"):
             self.assertIn(needle, activity)
+        for needle in ("nativeMicWatchdog", "Micro không phản hồi", "mic-no-audio"):
+            self.assertIn(needle, app_js)
         for needle in ("recordMic", "stopMic", "takeMicRecording", "hasMicPermission", "supportedMusicApps"):
             self.assertIn(needle, bridge)
         for needle in ("micDone", "micLevel", "recordMic(seconds, token)", "supportedApps()"):

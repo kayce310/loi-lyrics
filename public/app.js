@@ -487,9 +487,10 @@
     const on = !!(status && status.notificationAccess);
     els.androidListenPill.textContent = on ? '✓ Đã bật' : 'Chưa bật';
     els.androidListenPill.classList.toggle('ok', on);
-    els.androidListenBtn.textContent = on ? 'Mở cài đặt quyền' : 'Bật quyền truy cập thông báo';
+    els.androidListenBtn.textContent = 'Bật quyền truy cập thông báo';
+    els.androidListenBtn.hidden = on; // already granted: nothing more to open
     els.androidListenSub.textContent = on
-      ? 'Đang bật. Lời chỉ đọc tên bài, ca sĩ, ảnh bìa và trạng thái phát của app nhạc & trình duyệt được hỗ trợ bên dưới — không đọc nội dung tin nhắn hay thông báo mạng xã hội.'
+      ? 'Đang bật. Lời chỉ đọc tên bài, ca sĩ, ảnh bìa và trạng thái phát của app nhạc & trình duyệt được hỗ trợ bên dưới — không đọc nội dung tin nhắn hay thông báo mạng xã hội. Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời → Truy cập thông báo.'
       : 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát của app nhạc & trình duyệt được hỗ trợ, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.';
     if (!els.androidSupportedApps) return;
     if (!els.androidSupportedApps.dataset.filled && window.LoiHooks && typeof window.LoiHooks.supportedApps === 'function') {
@@ -1687,6 +1688,7 @@
   let nativeMicToken = '';
   let nativeMicPurpose = 'recognize';
   let nativeRecording = false;
+  let nativeMicWatchdog = null;
 
   // Android records the microphone natively (AudioRecord -> WAV) and reports
   // back through window.__loiNative.micDone / micLevel. Much more reliable
@@ -1707,9 +1709,25 @@
     mic.durationMs = seconds * 1000;
     updateCountdown();
     mic.ticker = setInterval(updateCountdown, 100);
+    const token = nativeMicToken;
+    // Watchdog: never leave the dialog hanging silently if the native recorder
+    // does not call back (system mic blocked, hardware error, ...).
+    clearTimeout(nativeMicWatchdog);
+    nativeMicWatchdog = setTimeout(() => {
+      if (!nativeRecording || nativeMicToken !== token) return;
+      nativeRecording = false;
+      nativeMicToken = '';
+      clearInterval(mic.ticker);
+      mic.ticker = null;
+      try { if (window.LoiHooks && window.LoiHooks.stopMic) window.LoiHooks.stopMic(); } catch { /* ignore */ }
+      if (els.micOverlay.hidden) return;
+      if (nativeMicPurpose === 'test') setMicState('error', 'Micro không phản hồi. Kiểm tra quyền Micro rồi thử lại nhé.');
+      else setMicState('error', 'Micro không phản hồi. Thử lại nhé.');
+    }, (seconds + 4) * 1000);
     try {
-      window.LoiHooks.recordMic(seconds, nativeMicToken);
+      window.LoiHooks.recordMic(seconds, token);
     } catch {
+      clearTimeout(nativeMicWatchdog);
       nativeRecording = false;
       nativeMicToken = '';
       clearInterval(mic.ticker);
@@ -1719,6 +1737,8 @@
 
   async function handleNativeMicDone(info) {
     if (!info || !info.token || info.token !== nativeMicToken || !nativeRecording) return;
+    clearTimeout(nativeMicWatchdog);
+    nativeMicWatchdog = null;
     nativeRecording = false;
     nativeMicToken = '';
     clearInterval(mic.ticker);
@@ -1729,6 +1749,8 @@
       if (info.error === 'cancelled') return;
       if (info.error === 'permission') {
         setMicState('error', 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời → Quyền → cho phép Micro rồi thử lại.');
+      } else if (info.error === 'mic-no-audio') {
+        setMicState('error', 'Không nhận được tín hiệu từ micro. Có thể ứng dụng khác đang dùng micro hoặc micro đang bị chặn — đóng bớt ứng dụng rồi thử lại nhé.');
       } else if (info.error === 'too-short') {
         setMicState('error', 'Không thu được âm thanh. Thử lại nhé.');
       } else {
@@ -1891,6 +1913,8 @@
   function stopCapture() {
     clearTimeout(mic.timer);
     clearInterval(mic.ticker);
+    clearTimeout(nativeMicWatchdog);
+    nativeMicWatchdog = null;
     mic.timer = mic.ticker = null;
     if (nativeRecording) {
       nativeRecording = false;
