@@ -182,4 +182,33 @@ public class LoiBridge {
     public void overlayHide() {
         activity.requestOverlayHide();
     }
+
+    // --- native microphone (AudioRecord) ---------------------------------
+
+    @JavascriptInterface
+    public boolean hasMicPermission() {
+        return activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @JavascriptInterface
+    public void recordMic(final int seconds, final String token) {
+        activity.requestNativeMic(seconds, token);
+    }
+
+    @JavascriptInterface
+    public void stopMic() {
+        activity.stopNativeMic();
+    }
+
+    @JavascriptInterface
+    public String takeMicRecording() {
+        return activity.takeNativeMic();
+    }
+
+    /** Installed music apps + browsers that "Tự nhận nhạc đang phát" is allowed to read. */
+    @JavascriptInterface
+    public String supportedMusicApps() {
+        return MediaSessionService.supportedAppsJson(activity);
+    }
 }

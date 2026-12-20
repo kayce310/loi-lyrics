@@ -112,13 +112,48 @@ class AndroidPackagingTests(unittest.TestCase):
     def test_android_styles_hide_desktop_only_settings(self):
         css = (PUBLIC / "style.css").read_text(encoding="utf-8")
         self.assertIn('body.platform-android .settings-section[data-platform="desktop"]', css)
+        self.assertIn('body:not(.platform-android) .settings-section[data-platform="android"]', css)
         html = (PUBLIC / "index.html").read_text(encoding="utf-8")
         self.assertGreaterEqual(html.count('data-platform="desktop"'), 3)
+        self.assertIn('data-platform="android"', html)
+        self.assertIn('id="androidListenBtn"', html)
         self.assertIn('id="overlayBtn"', html)
         js = (PUBLIC / "app.js").read_text(encoding="utf-8")
         self.assertIn("/api/recognize/system", js)
         self.assertIn("overlayPayload", js)
         self.assertIn("maybeRefreshIdle", js)
+
+    def test_android_permission_scope_is_music_and_browsers_only(self):
+        svc = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MediaSessionService.java").read_text(encoding="utf-8")
+        # notification content is never read...
+        self.assertNotIn("onNotificationPosted", svc.replace("onNotificationPosted / onNotificationReminder", "").replace("onNotificationPosted / onRemoved", ""))
+        self.assertNotIn("getActiveNotifications", svc.replace("getActiveNotifications()", ""))
+        # ...only media sessions of music apps + browsers, with social/messaging excluded
+        for needle in ("isSupportedPackage", "KNOWN_MUSIC", "KNOWN_SOCIAL", "KNOWN_BROWSERS", "CATEGORY_AUDIO",
+                       "supportedAppsJson", "MediaMetadata", "addOnActiveSessionsChangedListener"):
+            self.assertIn(needle, svc)
+        for pkg in ("com.spotify.music", "com.google.android.apps.youtube.music", "com.google.android.youtube", "com.android.chrome"):
+            self.assertIn(pkg, svc)
+        for pkg in ("com.facebook.katana", "com.zing.zalo", "com.zhiliaoapp.musically", "org.telegram.messenger"):
+            self.assertIn(pkg, svc)
+
+    def test_android_native_microphone_pipeline(self):
+        activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
+        bridge = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "LoiBridge.java").read_text(encoding="utf-8")
+        android_js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
+        app_js = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        for needle in ("AudioRecord", "MediaRecorder.AudioSource.MIC", "buildWav", "requestNativeMic", "notifyMicDone",
+                       "REQ_NATIVE_MIC", "takeNativeMic", "sendMicLevel"):
+            self.assertIn(needle, activity)
+        for needle in ("recordMic", "stopMic", "takeMicRecording", "hasMicPermission", "supportedMusicApps"):
+            self.assertIn(needle, bridge)
+        for needle in ("micDone", "micLevel", "recordMic(seconds, token)", "supportedApps()"):
+            self.assertIn(needle, android_js)
+        for needle in ("nativeMicAvailable", "handleNativeMicDone", "startNativeRecording", "onMicDone", "updateAndroidSettings"):
+            self.assertIn(needle, app_js)
+        manifest = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('android:name="android.hardware.microphone" android:required="false"', manifest)
+        self.assertIn("android.intent.category.BROWSABLE", manifest)
 
 
 if __name__ == "__main__":

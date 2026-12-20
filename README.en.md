@@ -78,7 +78,7 @@
 
 - **Identify songs around you** — tap the microphone, record 8 seconds, Lời identifies title + artist and fetches synced lyrics.
 - **Quick lyrics lookup for singing along** — type a song or artist and get synced lyrics; *Recent* history for quick access; launcher shortcuts **Find lyrics** and **Sing now**.
-- **Automatic lyrics for phone playback** — reads active media sessions (Spotify, YouTube Music, browsers…) after granting notification access once; multiple sources get preference and automatic fallback.
+- **Automatic lyrics for phone playback** — after granting notification access once, Lời reads *only* media sessions of **music apps and browsers** (Spotify, YouTube Music, YouTube, Zing MP3, music players, Chrome, Cốc Cốc…); it **never reads messages, social notifications** or any other app. The allowed apps on your phone are listed in Settings. Multiple sources get preference and automatic fallback.
 - **Singing & livestream mode** — full-screen focus mode (screen kept awake) and **Float lyrics**: a draggable lyric overlay on top of other apps that follows playback or steps manually — handy for livestreams, recording videos and karaoke.
 - **Your own lyrics**, **copy lyrics**, a dark one-handed UI. Details: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
 
@@ -200,6 +200,7 @@ On Android, the system **Back** button closes an open dialog first and then send
 - **Local first** — the Windows build only listens on `127.0.0.1`; the Android build has no server at all. No telemetry, no ads, no accounts.
 - **Network requests only when needed** — title, artist and duration to LRCLIB (and NetEase if enabled on Windows); video title, channel and duration to YouTube for videos of 10+ minutes without lyrics to read the public description; the 8-second audio clip to AudD when you ask for recognition; data to Spotify/Last.fm when you connect them.
 - **Data on your device** — Windows: your lyrics in `data/custom-lyrics.json`, tokens in `config.json`, lyrics cache in `data/` (`%APPDATA%\Loi` for the `.exe`). Android: token, lyrics library and recent history live in the app's private storage. Tokens are never sent anywhere except the service they belong to and are never embedded in the APK.
+- **Android privacy** — Android's "Notification access" switch is app-wide, but Lời **never reads notification content**: it does not listen to notifications and only reads media sessions (title, artist, artwork, play state) of an allow-list of music apps and browsers; messages and social apps (Facebook, Zalo, Messenger, TikTok, Telegram…) are skipped before any data is read. The microphone is captured directly with Android's `AudioRecord` and only sent to AudD when you ask to identify a song.
 - **Audio** — the 8-second clip is sent to AudD for recognition only and is not stored; the temporary WAV of direct system listening on Windows is deleted right after upload.
 
 ## Build and test
@@ -238,7 +239,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **45 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
+- **47 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
 - **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**.
 - **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: tests, `Loi.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: tests, `Loi-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
 

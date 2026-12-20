@@ -10,12 +10,17 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -58,11 +63,22 @@ public class MainActivity extends Activity {
     static final String ACTION_SEARCH = "app.loi.lyrics.ACTION_SEARCH";
     static final String ACTION_FOCUS = "app.loi.lyrics.ACTION_FOCUS";
     static final int REQ_MIC = 41;
+    static final int REQ_NATIVE_MIC = 43;
 
     WebView webView;
     final Handler mainHandler = new Handler(Looper.getMainLooper());
     final ExecutorService executor = Executors.newCachedThreadPool();
     private PermissionRequest pendingMicPermission;
+
+    // --- native microphone recorder (AudioRecord -> WAV) -------------------
+    // WebView getUserMedia is unreliable on many Android builds, so the mic is
+    // recorded natively and handed to the web UI as a base64 WAV.
+    private volatile boolean micRecording = false;
+    private volatile int micGen = 0;
+    private volatile String micToken = "";
+    private volatile byte[] micWav = null;
+    private int pendingNativeMicSeconds = 0;
+    private String pendingNativeMicToken = "";
 
     // --- floating lyrics overlay (livestream / singing) ------------------
     private WindowManager windowManager;
@@ -253,15 +269,188 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_NATIVE_MIC) {
+            int seconds = pendingNativeMicSeconds;
+            String token = pendingNativeMicToken;
+            pendingNativeMicSeconds = 0;
+            pendingNativeMicToken = "";
+            if (granted && seconds > 0) startNativeMic(seconds, token);
+            else notifyMicDone(token, false, "permission", 0);
+            return;
+        }
         if (requestCode != REQ_MIC) return;
         PermissionRequest pending = pendingMicPermission;
         pendingMicPermission = null;
         if (pending == null) return;
         try {
-            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             if (granted) pending.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             else pending.deny();
         } catch (Exception ignored) { }
+    }
+
+    // ----------------------------------------------------- native microphone
+
+    void requestNativeMic(final int seconds, final String token) {
+        runOnUiThread(() -> {
+            int dur = Math.max(2, Math.min(10, seconds));
+            String tok = token == null ? "" : token;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                pendingNativeMicSeconds = dur;
+                pendingNativeMicToken = tok;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_NATIVE_MIC);
+                return;
+            }
+            startNativeMic(dur, tok);
+        });
+    }
+
+    void stopNativeMic() {
+        micRecording = false;
+        micGen++;
+    }
+
+    String takeNativeMic() {
+        byte[] wav = micWav;
+        return wav == null ? "" : Base64.encodeToString(wav, Base64.NO_WRAP);
+    }
+
+    private void startNativeMic(final int seconds, final String token) {
+        stopNativeMic(); // cancel any earlier recording
+        final int gen = ++micGen;
+        micToken = token;
+        micWav = null;
+        micRecording = true;
+        Thread t = new Thread(() -> recordMicLoop(gen, seconds, token), "loi-mic");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void recordMicLoop(int gen, int seconds, String token) {
+        final int dur = Math.max(2, Math.min(10, seconds));
+        AudioRecord rec = null;
+        int rate = 44100;
+        try {
+            int minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minBuf <= 0) {
+                rate = 16000;
+                minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            }
+            if (minBuf <= 0) throw new IllegalStateException("mic-unavailable");
+            int bufSize = Math.max(minBuf * 2, rate / 2);
+            rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+            if (rec.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("mic-busy");
+            final int targetBytes = rate * dur * 2;
+            ByteArrayOutputStream pcm = new ByteArrayOutputStream(targetBytes + 1024);
+            short[] buf = new short[Math.max(1024, rate / 25)]; // ~40 ms chunks
+            byte[] bytes = new byte[buf.length * 2];
+            rec.startRecording();
+            long deadline = SystemClock.elapsedRealtime() + dur * 1000L + 600;
+            long lastLevel = 0;
+            double sumSq = 0;
+            long samples = 0;
+            while (micRecording && micGen == gen && SystemClock.elapsedRealtime() < deadline && pcm.size() < targetBytes) {
+                int n = rec.read(buf, 0, Math.min(buf.length, (targetBytes - pcm.size()) / 2));
+                if (n < 0) break;
+                if (n == 0) continue;
+                for (int i = 0; i < n; i++) {
+                    short v = buf[i];
+                    bytes[i * 2] = (byte) (v & 0xff);
+                    bytes[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
+                    double f = v / 32768.0;
+                    sumSq += f * f;
+                }
+                samples += n;
+                pcm.write(bytes, 0, n * 2);
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastLevel >= 110) {
+                    lastLevel = now;
+                    sendMicLevel(gen, Math.sqrt(sumSq / Math.max(1, samples)));
+                }
+            }
+            try { rec.stop(); } catch (Exception ignored) { }
+            if (micGen != gen) return; // cancelled or replaced by a newer recording
+            double rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
+            byte[] pcmBytes = pcm.toByteArray();
+            int frames = pcmBytes.length / 2;
+            micRecording = false;
+            if (frames < rate * dur / 3) {
+                notifyMicDone(token, false, "too-short", rms);
+                return;
+            }
+            micWav = buildWav(pcmBytes, rate, frames);
+            notifyMicDone(token, true, "", rms);
+        } catch (Exception e) {
+            if (micGen == gen) {
+                micRecording = false;
+                String msg = e.getMessage();
+                notifyMicDone(token, false, msg == null ? "mic-error" : msg, 0);
+            }
+        } finally {
+            if (rec != null) {
+                try { rec.release(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    private static byte[] buildWav(byte[] pcm, int rate, int frames) {
+        int dataLen = frames * 2;
+        byte[] wav = new byte[44 + dataLen];
+        int byteRate = rate * 2;
+        wav[0] = 'R'; wav[1] = 'I'; wav[2] = 'F'; wav[3] = 'F';
+        putIntLE(wav, 4, 36 + dataLen);
+        wav[8] = 'W'; wav[9] = 'A'; wav[10] = 'V'; wav[11] = 'E';
+        wav[12] = 'f'; wav[13] = 'm'; wav[14] = 't'; wav[15] = ' ';
+        putIntLE(wav, 16, 16);
+        putShortLE(wav, 20, 1); // PCM
+        putShortLE(wav, 22, 1); // mono
+        putIntLE(wav, 24, rate);
+        putIntLE(wav, 28, byteRate);
+        putShortLE(wav, 32, 2);
+        putShortLE(wav, 34, 16);
+        wav[36] = 'd'; wav[37] = 'a'; wav[38] = 't'; wav[39] = 'a';
+        putIntLE(wav, 40, dataLen);
+        System.arraycopy(pcm, 0, wav, 44, Math.min(pcm.length, dataLen));
+        return wav;
+    }
+
+    private static void putIntLE(byte[] b, int off, int v) {
+        b[off] = (byte) (v & 0xff);
+        b[off + 1] = (byte) ((v >> 8) & 0xff);
+        b[off + 2] = (byte) ((v >> 16) & 0xff);
+        b[off + 3] = (byte) ((v >> 24) & 0xff);
+    }
+
+    private static void putShortLE(byte[] b, int off, int v) {
+        b[off] = (byte) (v & 0xff);
+        b[off + 1] = (byte) ((v >> 8) & 0xff);
+    }
+
+    private void sendMicLevel(int gen, double rms) {
+        if (gen != micGen || !micRecording) return;
+        final String js = "window.__loiNative && window.__loiNative.micLevel && window.__loiNative.micLevel("
+                + Math.round(Math.max(0, Math.min(1, rms)) * 1000) / 1000.0 + ")";
+        mainHandler.post(() -> {
+            if (gen == micGen && micRecording && webView != null) {
+                try { webView.evaluateJavascript(js, null); } catch (Exception ignored) { }
+            }
+        });
+    }
+
+    private void notifyMicDone(String token, boolean ok, String error, double rms) {
+        JSONObject info = new JSONObject();
+        try {
+            info.put("token", token == null ? "" : token);
+            info.put("ok", ok);
+            info.put("error", error == null ? "" : error);
+            info.put("rms", Math.round(rms * 10000.0) / 10000.0);
+        } catch (Exception ignored) { }
+        final String js = "window.__loiNative && window.__loiNative.micDone && window.__loiNative.micDone(" + info.toString() + ")";
+        mainHandler.post(() -> {
+            if (webView != null) {
+                try { webView.evaluateJavascript(js, null); } catch (Exception ignored) { }
+            }
+        });
     }
 
     // -------------------------------------------------- misc UI + back
@@ -610,6 +799,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { stopNativeMic(); } catch (Exception ignored) { }
         try { removeOverlay(false); } catch (Exception ignored) { }
         try { executor.shutdownNow(); } catch (Exception ignored) { }
         super.onDestroy();

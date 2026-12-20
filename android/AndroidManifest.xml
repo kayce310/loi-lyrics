@@ -7,6 +7,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Lets MediaSessionService recognise installed browsers (only used to
+         know which packages may be read as music sources; no web content). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -33,9 +44,14 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Lets Lời read the title/artist/artwork of whatever music app is
-             playing on the phone (Spotify, YouTube Music, ...). The user turns
-             this on once in system settings ("Notification access"). -->
+        <!-- Lets Lời read the title/artist/artwork/play state of music apps and
+             browsers that are playing on the phone (Spotify, YouTube Music,
+             Zing MP3, music players, browser tabs...). The user turns this on
+             once in system settings ("Notification access"). Lời never reads
+             notification content: MediaSessionService does not override
+             onNotificationPosted and only listens to media sessions of an
+             allow-list of music apps + browsers (messages / social apps are
+             excluded before any metadata is touched). -->
         <service
             android:name=".MediaSessionService"
             android:exported="true"

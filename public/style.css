@@ -1658,8 +1658,11 @@ body.focus .line { font-size: clamp(1.4rem, 2.7vw, 2.05rem); }
 
 /* ------------------------------------------------------------- Android app
    Only AudD + on-device lyrics make sense on the phone; the Spotify / Last.fm
-   / NetEase sections of the settings dialog belong to the Windows build. */
+   / NetEase sections of the settings dialog belong to the Windows build, and
+   the "Tự nhận nhạc đang phát" permission card is Android-only. */
 body.platform-android .settings-section[data-platform="desktop"] { display: none !important; }
+body:not(.platform-android) .settings-section[data-platform="android"] { display: none !important; }
+#androidSupportedApps { white-space: normal; }
 
 /* ------------------------------------------------------- mobile app (PWA)
    Installed on a phone the page runs edge-to-edge under the status bar and

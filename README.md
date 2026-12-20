@@ -78,7 +78,7 @@
 
 - **Nghe & đoán bài quanh bạn** — bấm micro, ghi 8 giây, Lời đoán tên bài + ca sĩ rồi tự tìm lời đồng bộ.
 - **Tìm lời nhanh để hát theo** — gõ tên bài hoặc ca sĩ là có lời đồng bộ; lịch sử *Gần đây* mở lại nhanh; phím tắt ngoài màn hình chính **Tìm lời** và **Hát ngay**.
-- **Tự hiện lời khi phát nhạc trên điện thoại** — đọc bài đang phát của Spotify, YouTube Music, trình duyệt… sau khi bật quyền truy cập thông báo một lần; nhiều nguồn cùng lúc có ưu tiên và tự chuyển nguồn.
+- **Tự hiện lời khi phát nhạc trên điện thoại** — sau khi bật quyền truy cập thông báo một lần, Lời chỉ đọc bài đang phát của **app nhạc & trình duyệt** (Spotify, YouTube Music, YouTube, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…); **không đọc tin nhắn, thông báo mạng xã hội** hay app nào khác. Nhiều nguồn cùng lúc có ưu tiên và tự chuyển nguồn. Danh sách app được phép hiển thị ngay trong Cài đặt.
 - **Chế độ hát & livestream** — chế độ tập trung toàn màn hình (giữ màn hình luôn sáng) và **Nổi lời**: khung lời nổi trên ứng dụng khác, kéo được, tự chạy theo bài đang phát hoặc chuyển câu bằng tay — tiện cho livestream, quay video, hát karaoke.
 - **Kho lời của bạn**, **sao chép lời**, giao diện tối tối ưu một tay. Chi tiết: [`docs/ANDROID.md`](docs/ANDROID.md).
 
@@ -227,6 +227,7 @@ Trên Android, nút **Back** của hệ thống đóng hộp thoại đang mở 
 - **Cục bộ trước tiên** — bản Windows chỉ lắng nghe `127.0.0.1`; bản Android không có máy chủ nào. Không telemetry, không quảng cáo, không tài khoản.
 - **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai; đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó.
 - **Dữ liệu trên máy** — bản Windows: lời của bạn trong `data/custom-lyrics.json`, token trong `config.json`, cache lời trong `data/` (bản `.exe` lưu trong `%APPDATA%\Loi`). Bản Android: token, kho lời và lịch sử gần đây nằm trong bộ nhớ riêng của app trên điện thoại. Token không được gửi đi đâu ngoài chính dịch vụ tương ứng và không được nhúng vào APK.
+- **Riêng tư trên Android** — quyền “Truy cập thông báo” của Android là công tắc chung cho mọi ứng dụng, nhưng Lời **không đọc nội dung thông báo**: app không lắng nghe thông báo và chỉ đọc media session (tên bài, ca sĩ, ảnh bìa, trạng thái phát) của các app nhạc & trình duyệt nằm trong danh sách cho phép; tin nhắn và mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram…) bị bỏ qua trước khi đọc dữ liệu. Micro được ghi trực tiếp bằng Android `AudioRecord` và chỉ gửi lên AudD khi bạn bấm nghe & đoán bài.
 - **Âm thanh** — đoạn thu 8 giây chỉ gửi tới AudD để nhận diện và không được lưu lại; file WAV tạm của chế độ nghe trực tiếp trên Windows bị xoá ngay sau khi gửi.
 
 ## Dựng và kiểm thử
@@ -265,7 +266,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **45 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
+- **47 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
 - **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**.
 - **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: test, dựng `Loi.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: test, dựng `Loi-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 

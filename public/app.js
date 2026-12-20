@@ -40,6 +40,10 @@
     spotifyLogout: $('spotifyLogout'),
     copyRedirect: $('copyRedirect'),
     configPathHint: $('configPathHint'),
+    androidListenPill: $('androidListenPill'),
+    androidListenSub: $('androidListenSub'),
+    androidListenBtn: $('androidListenBtn'),
+    androidSupportedApps: $('androidSupportedApps'),
     micOverlay: $('micOverlay'),
     micBox: $('micBox'),
     micTitle: $('micTitle'),
@@ -263,6 +267,7 @@
       document.body.classList.toggle('platform-android', state.status.platform === 'android');
       renderSourceHints();
       syncSourceOptions();
+      if (!els.settingsOverlay.hidden) updateAndroidSettings(state.status);
       maybeRefreshIdle(prev);
     } catch { /* server hiccup - keep going */ }
   }
@@ -411,9 +416,9 @@
         : { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> cần token AudD (miễn phí có bản dùng thử). <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
       rows.push({ icon: '🔎', html: '<b>Tìm lời nhanh</b> để hát theo — gõ tên bài hoặc ca sĩ, có lời đồng bộ là hát được ngay.' });
       if (s.notificationAccess) {
-        rows.push({ icon: '🎵', html: '<b>Tự nhận bài đang phát</b> trên điện thoại đang bật — phát nhạc trên Spotify, YouTube Music… là có lời.' });
+        rows.push({ icon: '🎵', html: '<b>Tự nhận bài đang phát</b> đang bật — chỉ đọc app nhạc &amp; trình duyệt (Spotify, YouTube Music…), không đọc tin nhắn hay mạng xã hội.' });
       } else if (window.LoiHooks) {
-        rows.push({ icon: '🎵', html: '<b>Tự hiện lời khi phát nhạc</b> trên Spotify, YouTube Music… <button type="button" class="link-inline" data-media-access>Bật quyền truy cập thông báo</button>' });
+        rows.push({ icon: '🎵', html: '<b>Tự hiện lời khi phát nhạc</b> trên app nhạc &amp; trình duyệt — không đọc tin nhắn, mạng xã hội. <button type="button" class="link-inline" data-media-access>Bật quyền truy cập thông báo</button>' });
       }
       els.hintPanel.hidden = false;
       els.hintList.innerHTML = '';
@@ -474,6 +479,37 @@
     els.settingsError.hidden = !message;
   }
 
+  // Android-only block in the settings dialog: explains and toggles the one
+  // system permission ("Notification access") that the app uses to read media
+  // sessions of music apps and browsers — never notifications themselves.
+  function updateAndroidSettings(status) {
+    if (!els.androidListenBtn) return;
+    const on = !!(status && status.notificationAccess);
+    els.androidListenPill.textContent = on ? '✓ Đã bật' : 'Chưa bật';
+    els.androidListenPill.classList.toggle('ok', on);
+    els.androidListenBtn.textContent = on ? 'Mở cài đặt quyền' : 'Bật quyền truy cập thông báo';
+    els.androidListenSub.textContent = on
+      ? 'Đang bật. Lời chỉ đọc tên bài, ca sĩ, ảnh bìa và trạng thái phát của app nhạc & trình duyệt được hỗ trợ bên dưới — không đọc nội dung tin nhắn hay thông báo mạng xã hội.'
+      : 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát của app nhạc & trình duyệt được hỗ trợ, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.';
+    if (!els.androidSupportedApps) return;
+    if (!els.androidSupportedApps.dataset.filled && window.LoiHooks && typeof window.LoiHooks.supportedApps === 'function') {
+      let apps = [];
+      try { apps = window.LoiHooks.supportedApps() || []; } catch { apps = []; }
+      els.androidSupportedApps.dataset.filled = '1';
+      const music = apps.filter((a) => a && a.kind === 'music').map((a) => a.name).filter(Boolean);
+      const browsers = apps.filter((a) => a && a.kind === 'browser').map((a) => a.name).filter(Boolean);
+      const parts = [];
+      if (music.length) parts.push(`App nhạc: ${music.slice(0, 14).join(', ')}${music.length > 14 ? '…' : ''}`);
+      if (browsers.length) parts.push(`Trình duyệt: ${browsers.slice(0, 8).join(', ')}${browsers.length > 8 ? '…' : ''}`);
+      if (parts.length) {
+        els.androidSupportedApps.textContent = `Được phép đọc media session trên máy này — ${parts.join(' · ')}.`;
+        els.androidSupportedApps.hidden = false;
+      } else {
+        els.androidSupportedApps.hidden = true;
+      }
+    }
+  }
+
   function openSettings(focusId) {
     els.settingsOverlay.hidden = false;
     els.settingsError.hidden = true;
@@ -497,6 +533,7 @@
           els.configPathHint.textContent = data.configPath;
           els.configPathHint.title = data.configPath;
         }
+        updateAndroidSettings(st);
         const connected = !!st.spotifyConnected;
         els.spotifyConnectedBox.hidden = !connected;
         els.spotifySteps.hidden = connected;
@@ -739,6 +776,7 @@
         state.status = data.sources;
         document.body.classList.toggle('platform-android', state.status.platform === 'android');
         renderSourceHints();
+        if (!els.settingsOverlay.hidden) updateAndroidSettings(state.status);
       }
       maybeRefreshIdle(prevStatus);
       state.available = data.available || [];
@@ -926,8 +964,8 @@
         icon: '🎤',
         title: 'Nghe bài gì, hát bài đó',
         text: s.notificationAccess
-          ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát. Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
-          : 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại.',
+          ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát (chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội). Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
+          : 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại — chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội.',
         actions,
       });
     } else {
@@ -1646,6 +1684,102 @@
   };
   let micState = '';
   let micMode = 'mic'; // 'mic' = microphone (audio from another device), 'system' = this PC's own output
+  let nativeMicToken = '';
+  let nativeMicPurpose = 'recognize';
+  let nativeRecording = false;
+
+  // Android records the microphone natively (AudioRecord -> WAV) and reports
+  // back through window.__loiNative.micDone / micLevel. Much more reliable
+  // than WebView getUserMedia, which fails on many Android builds even after
+  // the microphone permission has been granted.
+  function nativeMicAvailable() {
+    return !!(window.LoiHooks && typeof window.LoiHooks.recordMic === 'function' && typeof window.LoiHooks.takeMicRecording === 'function');
+  }
+
+  function startNativeRecording(seconds, purpose) {
+    clearTimeout(mic.timer);
+    clearInterval(mic.ticker);
+    nativeMicToken = `${purpose}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    nativeMicPurpose = purpose;
+    nativeRecording = true;
+    if (purpose === 'test') setMicState('testing'); else setMicState('recording');
+    mic.deadline = performance.now() + seconds * 1000;
+    mic.durationMs = seconds * 1000;
+    updateCountdown();
+    mic.ticker = setInterval(updateCountdown, 100);
+    try {
+      window.LoiHooks.recordMic(seconds, nativeMicToken);
+    } catch {
+      nativeRecording = false;
+      nativeMicToken = '';
+      clearInterval(mic.ticker);
+      setMicState('error', 'Không mở được micro trên thiết bị này.');
+    }
+  }
+
+  async function handleNativeMicDone(info) {
+    if (!info || !info.token || info.token !== nativeMicToken || !nativeRecording) return;
+    nativeRecording = false;
+    nativeMicToken = '';
+    clearInterval(mic.ticker);
+    mic.ticker = null;
+    const purpose = nativeMicPurpose;
+    if (els.micOverlay.hidden) return;
+    if (!info.ok) {
+      if (info.error === 'cancelled') return;
+      if (info.error === 'permission') {
+        setMicState('error', 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời → Quyền → cho phép Micro rồi thử lại.');
+      } else if (info.error === 'too-short') {
+        setMicState('error', 'Không thu được âm thanh. Thử lại nhé.');
+      } else {
+        setMicState('error', 'Không mở được micro trên thiết bị này. Có thể ứng dụng khác đang dùng micro — đóng bớt rồi thử lại nhé.');
+      }
+      return;
+    }
+    if (purpose === 'test') {
+      if ((info.rms || 0) < 0.0008) setMicState('error', 'Không nghe thấy âm thanh từ micro. Đưa máy lại gần nguồn phát hoặc kiểm tra quyền Micro rồi thử lại nhé.');
+      else setMicState('mic-ok');
+      return;
+    }
+    if ((info.rms || 0) < 0.0008) {
+      setMicState('error', 'Không nghe thấy âm thanh nào. Đưa máy lại gần loa hoặc bật âm lượng lớn hơn rồi thử lại nhé.');
+      return;
+    }
+    const seq = ++mic.seq;
+    setMicState('recognizing');
+    try {
+      const b64 = window.LoiHooks.takeMicRecording() || '';
+      if (!b64) { setMicState('error', 'Không thu được âm thanh. Thử lại nhé.'); return; }
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const res = await fetch('/api/recognize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: new Blob([bytes], { type: 'audio/wav' }),
+      });
+      const data = await res.json();
+      if (seq !== mic.seq || els.micOverlay.hidden) return;
+      if (data.error === 'not-configured') return setMicState('setup');
+      if (!data.ok) return setMicState('error', data.message || 'Không nhận diện được. Thử lại nhé.');
+      if (!data.match) return setMicState('nomatch');
+      setMicState('match', `${data.match.title} — ${data.match.artist}`);
+      pinTrack({ ...data.match, source: 'mic' });
+      setTimeout(() => {
+        if (seq === mic.seq) closeMic();
+      }, 900);
+    } catch {
+      if (seq !== mic.seq || els.micOverlay.hidden) return;
+      setMicState('error', 'Không gửi được đoạn ghi âm. Kiểm tra kết nối mạng rồi thử lại.');
+    }
+  }
+
+  if (window.LoiHooks) {
+    window.LoiHooks.onMicDone = handleNativeMicDone;
+    window.LoiHooks.onMicLevel = (level) => {
+      if (micState === 'recording' || micState === 'testing') updateLevels(level);
+    };
+  }
 
   function initWave() {
     els.micWave.innerHTML = '';
@@ -1758,6 +1892,11 @@
     clearTimeout(mic.timer);
     clearInterval(mic.ticker);
     mic.timer = mic.ticker = null;
+    if (nativeRecording) {
+      nativeRecording = false;
+      nativeMicToken = '';
+      try { if (window.LoiHooks && window.LoiHooks.stopMic) window.LoiHooks.stopMic(); } catch { /* ignore */ }
+    }
     try { if (mic.processor) mic.processor.disconnect(); } catch { /* ignore */ }
     try { if (mic.source) mic.source.disconnect(); } catch { /* ignore */ }
     try { if (mic.mute) mic.mute.disconnect(); } catch { /* ignore */ }
@@ -1776,6 +1915,10 @@
   }
 
   async function startRecording() {
+    if (nativeMicAvailable()) {
+      startNativeRecording(Math.round(RECORD_MS / 1000), 'recognize');
+      return;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMicState('error', 'Trình duyệt này không hỗ trợ micro.');
       return;
@@ -1846,6 +1989,10 @@
   }
 
   async function testMic() {
+    if (nativeMicAvailable()) {
+      startNativeRecording(3, 'test');
+      return;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMicState('error', 'Trình duyệt này không hỗ trợ micro.');
       return;
@@ -2003,6 +2150,11 @@
     });
 
     els.settingsBtn.addEventListener('click', () => openSettings());
+    if (els.androidListenBtn) {
+      els.androidListenBtn.addEventListener('click', () => {
+        if (window.LoiHooks && window.LoiHooks.openNotificationAccess) window.LoiHooks.openNotificationAccess();
+      });
+    }
     els.settingsClose.addEventListener('click', closeSettings);
     els.settingsCancel.addEventListener('click', closeSettings);
     els.settingsForm.addEventListener('submit', saveSettings);

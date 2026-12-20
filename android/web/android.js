@@ -37,6 +37,12 @@
       if (window.LoiOverlay) window.LoiOverlay.onNativeClosed();
       try { N.toast('Chưa được cấp quyền hiển thị trên ứng dụng khác'); } catch (e) { /* ignore */ }
     },
+    micDone(info) {
+      try { if (window.LoiHooks && window.LoiHooks.onMicDone) window.LoiHooks.onMicDone(info || {}); } catch (e) { /* ignore */ }
+    },
+    micLevel(level) {
+      try { if (window.LoiHooks && window.LoiHooks.onMicLevel) window.LoiHooks.onMicLevel(Number(level) || 0); } catch (e) { /* ignore */ }
+    },
   };
 
   function bytesToB64(bytes) {
@@ -962,6 +968,17 @@
     copy(text) { N.copy(String(text || '')); },
     openNotificationAccess() { try { N.openNotificationAccess(); } catch (e) { /* ignore */ } },
     mediaEnabled() { return !!nativeNow().enabled; },
+    // Native microphone recorder (AudioRecord -> WAV). More reliable than
+    // WebView getUserMedia on Android; callbacks arrive through __loiNative.
+    hasMicPermission() { try { return !!(N.hasMicPermission && N.hasMicPermission()); } catch (e) { return false; } },
+    recordMic(seconds, token) { N.recordMic(Number(seconds) || 8, String(token || '')); },
+    stopMic() { try { N.stopMic(); } catch (e) { /* ignore */ } },
+    takeMicRecording() { try { return (N.takeMicRecording && N.takeMicRecording()) || ''; } catch (e) { return ''; } },
+    // Installed music apps + browsers that the notification-access permission is
+    // allowed to read (messages / social apps are never included).
+    supportedApps() {
+      try { return JSON.parse((N.supportedMusicApps && N.supportedMusicApps()) || '[]'); } catch (e) { return []; }
+    },
   };
 
   /* ----------------------------------------------- links & PWA niceties */
