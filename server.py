@@ -20,6 +20,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -49,6 +50,7 @@ DATA = APP_HOME / "data"
 DATA.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = APP_HOME / "config.json"
 PS_SCRIPT = RES_ROOT / "scripts" / "now-playing.ps1"
+RECORD_SCRIPT = RES_ROOT / "scripts" / "record-loopback.ps1"
 USER_AGENT = "loi/1.0 (local now-playing lyrics app)"
 
 HOST = os.environ.get("HOST") or "127.0.0.1"
@@ -2335,6 +2337,69 @@ def recognize_audio(audio, content_type):
     }
 
 
+_loop_lock = threading.Lock()
+
+
+def recognize_system_audio(seconds=8):
+    """Listen to THIS PC's own audio output (WASAPI loopback, no microphone).
+
+    For players / sites that do not reveal the song name on the same device
+    (NhacCuaTui, web players...). The clip is written to a temporary WAV, sent
+    to AudD and deleted right away. The microphone stays for audio that comes
+    from another device.
+    """
+    token = load_config()["audd"]["apiToken"]
+    if not token:
+        return {"ok": False, "error": "not-configured"}
+    if os.name != "nt":
+        return {"ok": False, "error": "unsupported", "message": "Nghe trực tiếp âm thanh hệ thống chỉ hỗ trợ Windows."}
+    try:
+        seconds = int(seconds)
+    except Exception:
+        seconds = 8
+    seconds = max(3, min(10, seconds))
+    if not _loop_lock.acquire(blocking=False):
+        return {"ok": False, "error": "busy", "message": "Đang nghe âm thanh máy rồi — đợi vài giây nhé."}
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix="loi-loop-", suffix=".wav")
+        os.close(fd)
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(RECORD_SCRIPT), "-Seconds", str(seconds), "-Out", tmp],
+                capture_output=True, timeout=seconds + 25, creationflags=CREATE_NO_WINDOW,
+            )
+            text = proc.stdout.decode("utf-8", errors="replace").strip()
+            lines = [ln for ln in text.splitlines() if ln.strip()]
+            cap = json.loads(lines[-1]) if lines else {}
+        except Exception as exc:
+            log(f"loopback capture failed: {exc}")
+            return {"ok": False, "error": "capture", "message": "Không thu được âm thanh hệ thống. Thử lại nhé."}
+        if not cap.get("ok"):
+            log(f"loopback capture error: {cap.get('error')}")
+            return {"ok": False, "error": "capture", "message": "Không thu được âm thanh hệ thống (kiểm tra loa/tai nghe đang bật)."}
+        if cap.get("silent"):
+            return {"ok": False, "error": "silent", "message": "Không nghe thấy âm thanh nào đang phát trên máy. Kiểm tra loa/tai nghe rồi thử lại nhé."}
+        try:
+            audio = Path(tmp).read_bytes()
+        except Exception:
+            return {"ok": False, "error": "capture", "message": "Không đọc được bản ghi âm thanh hệ thống."}
+        result = recognize_audio(audio, "audio/wav")
+        result["source"] = "system"
+        return result
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+        try:
+            _loop_lock.release()
+        except Exception:
+            pass
+
+
 # --------------------------------------------------------------------------
 # Spotify OAuth
 # --------------------------------------------------------------------------
@@ -2534,6 +2599,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "too-large"}, 413)
                 audio = self.rfile.read(length)
                 return self.send_json(recognize_audio(audio, self.headers.get("Content-Type")))
+            if parsed.path == "/api/recognize/system":
+                if not self.is_loopback():
+                    return self.send_json({"ok": False, "error": "forbidden", "message": "Nghe trực tiếp âm thanh hệ thống chỉ dùng được từ chính máy này."}, 403)
+                payload = self.read_json_body() or {}
+                seconds = payload.get("seconds", 8) if isinstance(payload, dict) else 8
+                return self.send_json(recognize_system_audio(seconds))
             if parsed.path == "/api/config":
                 if not self.is_loopback():
                     return self.send_json({"ok": False, "error": "Chỉ chỉnh được cài đặt từ chính máy này."}, 403)

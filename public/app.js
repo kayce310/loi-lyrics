@@ -135,6 +135,16 @@
     return `${m}:${String(s).padStart(2, '0')}`;
   }
 
+  // Beamed double note, drawn as shapes (the same mark as the app icon) so it
+  // is always optically centred — a "♪" font glyph sits off-centre.
+  function noteSvg(size) {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true">` +
+      '<ellipse cx="7.4" cy="16.8" rx="3.3" ry="2.5" transform="rotate(-22 7.4 16.8)"/>' +
+      '<ellipse cx="16.4" cy="14.9" rx="3.3" ry="2.5" transform="rotate(-22 16.4 14.9)"/>' +
+      '<rect x="9" y="7.9" width="2" height="8.6" rx="1"/><rect x="17.9" y="5.9" width="2" height="8.8" rx="1"/>' +
+      '<path d="M9 7.9 19.9 5.9v3.8L9 11.7z"/></svg>';
+  }
+
   function trackKey(t) {
     return [t.title || '', t.artist || '', t.album || ''].join('\u0000').toLowerCase();
   }
@@ -754,9 +764,10 @@
     renderLyricsEmpty({
       icon: '🎙️',
       title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
-      text: 'Một số trang (như NhacCuaTui) không gửi tên bài và ca sĩ cho Windows. Bật loa và bấm “Nghe & đoán bài” — app nghe 8 giây rồi tự tìm lời. Hoặc chọn nguồn khác ở ô phía trên; nếu chưa có token AudD, mở Cài đặt (bánh răng) để thêm.',
+      text: 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” — app thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro) rồi tự tìm lời. Nếu âm thanh phát từ thiết bị khác, hãy dùng “Nghe bằng micro”. Cần token AudD trong Cài đặt.',
       actions: [
-        { label: 'Nghe & đoán bài', run: () => openMic(), primary: true },
+        { label: 'Nghe trực tiếp từ máy', run: () => openSystemListen(), primary: true },
+        { label: 'Nghe bằng micro', run: () => openMic() },
         { label: 'Tìm bài thủ công', run: () => openSearch('') },
       ],
     });
@@ -793,7 +804,7 @@
     els.coverImg.removeAttribute('src');
     els.coverFallback.hidden = false;
     els.coverFallback.style.background = '';
-    els.coverFallback.textContent = '♪';
+    els.coverFallback.innerHTML = noteSvg(58);
     els.progressWrap.hidden = true;
     els.bg.classList.remove('has-art');
     els.stageSub.textContent = '';
@@ -831,7 +842,7 @@
     renderPlayState();
     if (t.unidentified) {
       els.trackTitle.textContent = `Đang phát từ ${t.site || 'trình duyệt'}`;
-      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe & đoán bài” bên phải để nhận diện bằng micro.';
+      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” bên phải để nhận diện bằng âm thanh đang phát trên máy.';
     } else {
       els.trackTitle.textContent = t.title || 'Không rõ tên bài';
       els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
@@ -849,7 +860,7 @@
       els.coverImg.hidden = true;
       els.coverImg.removeAttribute('src');
       els.coverFallback.hidden = false;
-      els.coverFallback.textContent = t.unidentified ? '♫' : '♪';
+      els.coverFallback.innerHTML = noteSvg(58);
       const hue = hueFor((t.title || '') + (t.artist || ''));
       els.coverFallback.style.background =
         `radial-gradient(120% 120% at 15% 0%, hsla(${hue}, 85%, 70%, .55), transparent 60%),` +
@@ -957,7 +968,9 @@
       const pl = data && data.playlist;
       state.playlist = pl ? { ...pl, trackKey: key } : null;
       if (state.playlist) {
-        state.offset = loadOffset(t);
+        // lyric timestamps start at 0 for each song in a playlist video, while
+        // the playhead runs on the video's timeline: shift by the chapter start
+        state.offset = loadOffset(t) - playlistShift();
         renderOffset();
       }
       state.lyrics = data && data.found ? data : null;
@@ -1024,8 +1037,11 @@
     const pos = currentPosition();
     if (pos == null) return;
     const lineTime = Number(el.dataset.time);
-    state.offset = Math.round((lineTime - pos) * 10) / 10;
-    saveOffset(offsetKey(state.track), state.offset);
+    // effective offset (playhead -> lyric clock) and the user's own nudge on
+    // top of the chapter start (stored value)
+    const eff = Math.round((lineTime - pos) * 10) / 10;
+    state.offset = eff;
+    saveOffset(offsetKey(state.track), Math.round((eff + playlistShift()) * 10) / 10);
     renderOffset();
     const idx = state.lines.indexOf(el);
     els.lyrics.querySelectorAll('.line.active').forEach((ln) => ln.classList.remove('active'));
@@ -1241,11 +1257,22 @@
     }
   }
 
-  // Each song inside a YouTube playlist keeps its own offset.
+  // Each song inside a YouTube playlist keeps its own offset. Stored offsets
+  // are the listener's nudge relative to the start of the song (0.0s default);
+  // state.offset is the effective value applied to the video's playhead.
+  function playlistShift() {
+    if (state.playlist && state.playlist.trackKey === state.lyricsKey && typeof state.playlist.start === 'number') {
+      return state.playlist.start;
+    }
+    return 0;
+  }
+
   function offsetKey(t) {
     const base = trackKey(t);
     if (state.playlist && state.playlist.trackKey === state.lyricsKey && typeof state.playlist.index === 'number') {
-      return `${base}#${state.playlist.index}`;
+      // "p2-": versioned key so offsets saved by older builds (which were
+      // relative to the video timeline) are not mixed up with segment nudges
+      return `${base}#p2-${state.playlist.index}`;
     }
     return base;
   }
@@ -1262,13 +1289,14 @@
   }
 
   function renderOffset() {
-    els.offsetLabel.textContent = `${state.offset > 0 ? '+' : ''}${state.offset.toFixed(1)}s`;
+    const shown = state.offset + playlistShift();
+    els.offsetLabel.textContent = `${shown > 0 ? '+' : ''}${shown.toFixed(1)}s`;
   }
 
   function setOffset(value) {
     if (!state.lines.length) return;
     state.offset = Math.round(value * 10) / 10;
-    if (state.track) saveOffset(offsetKey(state.track), state.offset);
+    if (state.track) saveOffset(offsetKey(state.track), Math.round((state.offset + playlistShift()) * 10) / 10);
     renderOffset();
     state.activeIndex = -1;
     els.lyrics.querySelectorAll('.line.active').forEach((el) => el.classList.remove('active'));
@@ -1326,10 +1354,10 @@
         img.alt = '';
         img.loading = 'lazy';
         img.src = item.art;
-        img.addEventListener('error', () => { img.remove(); thumb.textContent = '♪'; });
+        img.addEventListener('error', () => { img.remove(); thumb.innerHTML = noteSvg(17); });
         thumb.append(img);
       } else {
-        thumb.textContent = '♪';
+        thumb.innerHTML = noteSvg(17);
       }
       const main = document.createElement('span');
       main.className = 'recent-main';
@@ -1487,6 +1515,7 @@
     chunks: [], timer: null, ticker: null, deadline: 0, levels: [], seq: 0,
   };
   let micState = '';
+  let micMode = 'mic'; // 'mic' = microphone (audio from another device), 'system' = this PC's own output
 
   function initWave() {
     els.micWave.innerHTML = '';
@@ -1499,7 +1528,8 @@
     const titles = {
       setup: 'Cần cấu hình AudD',
       requesting: 'Xin quyền micro…',
-      recording: 'Đang nghe…',
+      recording: 'Đang nghe micro…',
+      'sys-listening': 'Đang nghe trực tiếp âm thanh máy…',
       recognizing: 'Đang đoán bài…',
       testing: 'Đang thử micro…',
       'mic-ok': 'Micro hoạt động tốt',
@@ -1510,7 +1540,8 @@
     const texts = {
       setup: 'Chưa có token AudD. Bấm nút bánh răng (Cài đặt) để dán token, hoặc bấm Thử micro để cấp quyền và kiểm tra micro ngay.',
       requesting: 'Bấm "Cho phép" nếu trình duyệt hỏi quyền micro.',
-      recording: 'Để loa phát gần micro (hoặc ngân nga giai điệu). Khoảng 8 giây thôi.',
+      recording: 'Dùng khi âm thanh phát từ thiết bị khác (điện thoại, loa ngoài…). Để loa phát gần micro khoảng 8 giây.',
+      'sys-listening': 'App đang thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro). Giữ nguyên âm thanh đang phát nhé.',
       recognizing: 'Đang so khớp đoạn âm thanh với cơ sở dữ liệu…',
       testing: 'Nói gì đó hoặc bật nhạc gần máy để xem mức âm lượng.',
       'mic-ok': 'Micro đã hoạt động. Chỉ cần token AudD trong config.json là có thể nghe loa đoán bài.',
@@ -1520,20 +1551,75 @@
     };
     els.micTitle.textContent = titles[mode] || '';
     els.micText.textContent = message || texts[mode] || '';
-    els.micMeter.hidden = !['recording', 'recognizing', 'testing'].includes(mode);
+    els.micMeter.hidden = !['recording', 'recognizing', 'testing', 'sys-listening'].includes(mode);
     els.micRetry.hidden = !(mode === 'nomatch' || mode === 'error');
     els.micTest.hidden = !(mode === 'setup' || mode === 'mic-ok');
-    els.micCancel.textContent = mode === 'recording' || mode === 'testing' ? 'Huỷ' : 'Đóng';
+    els.micCancel.textContent = ['recording', 'testing', 'sys-listening'].includes(mode) ? 'Huỷ' : 'Đóng';
   }
 
   function openMic() {
     if (!els.micOverlay.hidden) return;
+    micMode = 'mic';
     els.micOverlay.hidden = false;
     if (state.status && state.status.auddConfigured === false) {
       setMicState('setup');
       return;
     }
     startRecording();
+  }
+
+  // Listen directly to THIS PC's audio output (no microphone): for web players
+  // that hide the song name from Windows.
+  function openSystemListen() {
+    if (!els.micOverlay.hidden) return;
+    micMode = 'system';
+    els.micOverlay.hidden = false;
+    if (state.status && state.status.auddConfigured === false) {
+      setMicState('setup');
+      return;
+    }
+    startSystemListen();
+  }
+
+  async function startSystemListen() {
+    stopCapture();
+    const seq = ++mic.seq;
+    setMicState('sys-listening');
+    mic.deadline = performance.now() + RECORD_MS;
+    mic.durationMs = RECORD_MS;
+    updateCountdown();
+    clearInterval(mic.ticker);
+    mic.ticker = setInterval(updateCountdown, 100);
+    clearTimeout(mic.timer);
+    mic.timer = setTimeout(() => {
+      if (seq === mic.seq && micState === 'sys-listening' && !els.micOverlay.hidden) setMicState('recognizing');
+    }, RECORD_MS + 500);
+    try {
+      const res = await fetch('/api/recognize/system', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seconds: Math.round(RECORD_MS / 1000) }),
+      });
+      const data = await res.json();
+      if (seq !== mic.seq || els.micOverlay.hidden) return;
+      clearInterval(mic.ticker);
+      clearTimeout(mic.timer);
+      if (data.error === 'not-configured') return setMicState('setup');
+      if (!data.ok) {
+        return setMicState('error', data.message || 'Không nhận diện được. Thử lại nhé.');
+      }
+      if (!data.match) return setMicState('nomatch', 'Không nhận ra bài này. Thử lại khi âm thanh to, rõ hơn nhé.');
+      setMicState('match', `${data.match.title} — ${data.match.artist}`);
+      pinTrack({ ...data.match, source: 'system' });
+      setTimeout(() => {
+        if (seq === mic.seq) closeMic();
+      }, 900);
+    } catch {
+      if (seq !== mic.seq) return;
+      clearInterval(mic.ticker);
+      clearTimeout(mic.timer);
+      setMicState('error', 'Không gọi được máy chủ. Kiểm tra app còn đang chạy không.');
+    }
   }
 
   function stopCapture() {
@@ -1760,7 +1846,10 @@
     els.searchBtn.addEventListener('click', () => openSearch(''));
     els.micBtn.addEventListener('click', openMic);
     els.micCancel.addEventListener('click', closeMic);
-    els.micRetry.addEventListener('click', startRecording);
+    els.micRetry.addEventListener('click', () => {
+      if (micMode === 'system') startSystemListen();
+      else startRecording();
+    });
     els.micTest.addEventListener('click', testMic);
     els.micOverlay.addEventListener('mousedown', (e) => {
       if (e.target === els.micOverlay) closeMic();
