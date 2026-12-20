@@ -200,6 +200,141 @@
     return out;
   }
 
+  /* ------------------------------------------- lyric-version trust
+     Same rules as server.py: LRCLIB often holds many uploads for one song
+     (official studio lyrics, live sessions, remixes, truncated copies). Trust
+     is judged from the entry itself (coverage of its declared duration, long
+     gaps between lines, line density, synced/plain agreement, edition tags)
+     plus how well it fits the playing track, so the result never depends on
+     LRCLIB's result order. */
+
+  const VARIANT_LIVE_RE = /\b(live|concert|unplugged|in\s+concert|on\s+stage|live\s+at|live\s+from|live\s+session|studio\s+live\s+session|en\s+vivo|ao\s+vivo)\b/i;
+  const VARIANT_REMIX_RE = /\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|nightcore|slowed|extended\s+mix|club\s+mix)\b/i;
+  const VARIANT_COVER_RE = /\b(cover|karaoke|parody|instrumental|piano\s+version|music\s+box|lullaby)\b/i;
+  const VARIANT_ACOUSTIC_RE = /\b(acoustic)\b/i;
+  const JUNK_ALBUM_RE = /\b(radio|playlist|videos?|chill|đề xuất|de xuat|tuyển tập|tuyen tap|compilation|collection|top\s*\d*|hits?|nonstop|mix|lofi|lo-fi)\b/i;
+  const DOMAIN_ALBUM_RE = /(https?:\/\/|www\.|\.(?:com|vn|net|org|info|io|me)\b)/i;
+
+  function lrcStampTime(m) {
+    const frac = parseInt(((m[3] || '0') + '000').slice(0, 3), 10) / 1000;
+    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + frac;
+  }
+
+  function parseLrcLines(text) {
+    const out = [];
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const re = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+      const stamps = [];
+      let m;
+      while ((m = re.exec(raw))) stamps.push(m);
+      if (!stamps.length) continue;
+      const body = raw.replace(/\[[^\]]*\]/g, '').trim();
+      if (!body) continue;
+      out.push({ t: lrcStampTime(stamps[0]), text: body });
+    }
+    return out;
+  }
+
+  function variantTags(item) {
+    const text = [((item && item.trackName) || ''), ((item && item.albumName) || '')].join(' ');
+    const tags = [];
+    if (VARIANT_LIVE_RE.test(text)) tags.push('live');
+    if (VARIANT_REMIX_RE.test(text)) tags.push('remix');
+    if (VARIANT_COVER_RE.test(text)) tags.push('cover');
+    if (VARIANT_ACOUSTIC_RE.test(text)) tags.push('acoustic');
+    return tags.sort();
+  }
+
+  function lyricQuality(item, fallbackDuration) {
+    item = item || {};
+    const synced = item.syncedLyrics || '';
+    const declared = Number(item.duration) || 0;
+    const refDur = declared || Number(fallbackDuration) || 0;
+    const entries = parseLrcLines(synced);
+    const tags = variantTags(item);
+    if (!entries.length) {
+      return {
+        score: 0, hasSynced: false, lines: 0, unique: 0, coverage: null, first: null, last: null,
+        maxGap: null, longGaps: 0, density: null, declared: declared || null, variant: tags,
+      };
+    }
+    const times = entries.map((e) => e.t);
+    const texts = entries.map((e) => e.text);
+    const first = times[0];
+    const last = times[times.length - 1];
+    const gaps = [];
+    for (let i = 1; i < times.length; i++) gaps.push(times[i] - times[i - 1]);
+    const softThr = refDur ? Math.max(12, 0.045 * refDur) : 12;
+    const hardThr = refDur ? Math.max(20, 0.075 * refDur) : 20;
+    let longGaps = 0, hardGaps = 0, maxGap = 0;
+    for (const g of gaps) {
+      if (g > softThr) longGaps++;
+      if (g > hardThr) hardGaps++;
+      if (g > maxGap) maxGap = g;
+    }
+    let score = 0;
+    let coverage = null;
+    let trailing = null;
+    if (refDur > 0) {
+      coverage = last / refDur;
+      score += 3.0 * Math.max(0, Math.min(1, (coverage - 0.5) / 0.4));
+      trailing = refDur - last;
+      if (trailing > Math.max(45, 0.2 * refDur)) score -= 0.5;
+    } else {
+      score += 1.5;
+    }
+    score += Math.max(0, 1.8 - 0.35 * longGaps - 0.55 * hardGaps);
+    let density = null;
+    if (refDur > 0) {
+      density = entries.length / (refDur / 60);
+      score += 1.4 * Math.max(0, Math.min(1, (density - 4) / 8));
+    } else {
+      score += 0.7;
+    }
+    const plain = item.plainLyrics || '';
+    if (plain && synced) {
+      const stoks = norm(texts.join(' ')).split(' ').filter(Boolean).length;
+      const ptoks = norm(plain).split(' ').filter(Boolean).length;
+      if (ptoks > 12 && stoks > 0 && ptoks > stoks * 1.3 + 8) score -= 0.6;
+    }
+    return {
+      score: Math.round(Math.max(0, score) * 1000) / 1000,
+      hasSynced: true,
+      lines: entries.length,
+      unique: new Set(texts.map((t) => norm(t))).size,
+      coverage: coverage != null ? Math.round(coverage * 1000) / 1000 : null,
+      first: Math.round(first * 100) / 100,
+      last: Math.round(last * 100) / 100,
+      maxGap: Math.round(maxGap * 10) / 10,
+      longGaps,
+      density: density != null ? Math.round(density * 100) / 100 : null,
+      declared: declared || null,
+      trailing: trailing != null ? Math.round(trailing * 10) / 10 : null,
+      variant: tags,
+    };
+  }
+
+  function isLowTrustQuality(q) {
+    if (!q || !q.hasSynced) return false;
+    const cov = q.coverage;
+    if (cov != null && cov < 0.62) return true;
+    if ((q.longGaps || 0) >= 2 && (q.score || 0) < 3.0) return true;
+    if (cov != null && cov < 0.72 && (q.score || 0) < 3.6) return true;
+    return false;
+  }
+
+  function publicQuality(q) {
+    if (!q) return null;
+    return {
+      lines: q.lines || 0,
+      coverage: q.coverage != null ? q.coverage : null,
+      longGaps: q.longGaps || 0,
+      maxGap: q.maxGap != null ? q.maxGap : null,
+      variant: (q.variant || []).slice().sort(),
+      low: isLowTrustQuality(q),
+    };
+  }
+
   function compareTitles(itemTitle, itemArtist, title, artist) {
     const itVariants = titleVariants(itemTitle, itemArtist);
     const ntVariants = titleVariants(title, artist);
@@ -270,21 +405,80 @@
     return score;
   }
 
-  function pickBest(results, artist, title, duration) {
-    let best = null;
-    let bestScore = 0;
-    for (const item of results || []) {
+  function rankCandidates(results, artist, title, duration, album) {
+    const dur = Number(duration) || 0;
+    const queryTags = variantTags({ trackName: title, albumName: album || '' });
+    const liveQuery = queryTags.indexOf('live') !== -1;
+    const tightLimit = liveQuery ? Math.max(10, 0.04 * dur) : Math.max(4, 0.02 * dur);
+    const cleanT = norm(cleanQueryTitle(title) || title);
+    const qAlbum = norm(album || '');
+    const prelim = [];
+    (results || []).forEach((item) => {
+      if (!item || typeof item !== 'object') return;
       const verdict = verifyMatch(item, artist, title, duration);
-      if (!verdict) continue;
-      const score = scoreItem(item, artist, title, duration);
-      if (score == null) continue;
-      const total = score + (verdict.confidence === 'high' ? 1.0 : 0);
-      if (total > bestScore) {
-        best = Object.assign({}, item, { _confidence: verdict.confidence });
-        bestScore = total;
+      if (!verdict) return;
+      const base = scoreItem(item, artist, title, duration);
+      if (base == null) return;
+      const q = lyricQuality(item, duration);
+      const itemDur = Number(item.duration) || 0;
+      const durDiff = dur && itemDur ? Math.abs(itemDur - dur) : null;
+      prelim.push({ item, verdict, base, q, durDiff });
+    });
+    if (!prelim.length) return [];
+    const hasTight = dur > 0 && prelim.some((p) => p.durDiff != null && p.durDiff <= tightLimit);
+    const ranked = prelim.map((p, order) => {
+      let total = p.base + (p.verdict.confidence === 'high' ? 1.0 : 0);
+      total += Math.min(2.5, p.q.score * 0.4);
+      const tags = p.q.variant || [];
+      const extra = tags.filter((t) => queryTags.indexOf(t) === -1);
+      const missing = queryTags.filter((t) => tags.indexOf(t) === -1);
+      if (extra.length) total -= (extra.indexOf('remix') !== -1 || extra.indexOf('cover') !== -1) ? 3.0 : 2.5;
+      if (missing.length) total -= 2.0;
+      if (hasTight && p.durDiff != null && p.durDiff > tightLimit) total -= 4.0;
+      const cleanHit = (cleanT && norm(p.item.trackName) === cleanT) ? 1 : 0;
+      if (cleanHit) total += 0.15;
+      const albumRaw = String(p.item.albumName || '');
+      const aIt = norm(albumRaw);
+      if (aIt && DOMAIN_ALBUM_RE.test(albumRaw)) total -= 0.45;
+      if (aIt && JUNK_ALBUM_RE.test(albumRaw)) total -= 0.25;
+      if (qAlbum && aIt && (aIt === qAlbum || aIt.indexOf(qAlbum) !== -1 || qAlbum.indexOf(aIt) !== -1)) total += 0.4;
+      return {
+        total,
+        order,
+        sortKey: [
+          Math.round(total * 10000) / 10000,
+          Math.round(p.q.score * 10000) / 10000,
+          -(p.durDiff != null ? p.durDiff : 99999),
+          cleanHit,
+          -norm(p.item.trackName || '').length,
+          -aIt.length,
+          aIt,
+          String(p.item.id != null ? p.item.id : ''),
+        ],
+        item: p.item,
+        confidence: p.verdict.confidence,
+        quality: p.q,
+      };
+    });
+    ranked.sort((a, b) => {
+      for (let i = 0; i < a.sortKey.length; i++) {
+        if (a.sortKey[i] < b.sortKey[i]) return 1;
+        if (a.sortKey[i] > b.sortKey[i]) return -1;
       }
-    }
-    return { item: best, score: bestScore };
+      return a.order - b.order;
+    });
+    return ranked.map((r) => Object.assign({}, r.item, {
+      _confidence: r.confidence,
+      _quality: r.quality,
+      _rank: Math.round(r.total * 10000) / 10000,
+      _order: r.order,
+    }));
+  }
+
+  function pickBest(results, artist, title, duration, album) {
+    const ranked = rankCandidates(results, artist, title, duration, album);
+    if (!ranked.length) return { item: null, score: 0 };
+    return { item: ranked[0], score: ranked[0]._rank || 0 };
   }
 
   /* ------------------------------------------------------- titles & artists */
@@ -432,7 +626,7 @@
     return out;
   }
 
-  async function findLrclibItem(artist, title, duration, searchCache) {
+  async function findLrclibItem(artist, title, duration, searchCache, album, pool) {
     const qTitles = queryTitleVariants(title);
     if (!qTitles.length) return null;
     const sc = searchCache || new Map();
@@ -441,26 +635,32 @@
       if (!sc.has(key)) sc.set(key, await lrclibSearchParams(params));
       return sc.get(key);
     };
+    const consider = (results) => {
+      const ranked = rankCandidates(results, artist, title, duration, album || '');
+      if (pool && ranked.length) for (const rItem of ranked) pool.push(rItem);
+      if (!ranked.length) return { item: null, score: 0 };
+      return { item: ranked[0], score: ranked[0]._rank || 0 };
+    };
     let best = null;
     let bestScore = 0;
     const pa = primaryArtist(artist);
     if (pa) {
       for (const qTitle of qTitles) {
-        const r = pickBest(await search({ track_name: qTitle, artist_name: pa }), artist, title, duration);
+        const r = consider(await search({ track_name: qTitle, artist_name: pa }));
         if (r.item && r.score > bestScore) { best = r.item; bestScore = r.score; }
         if (best) break;
       }
     }
     if (!best) {
       for (const qTitle of qTitles) {
-        const r = pickBest(await search({ track_name: qTitle }), artist, title, duration);
+        const r = consider(await search({ track_name: qTitle }));
         if (r.item && r.score > bestScore) { best = r.item; bestScore = r.score; }
         if (r.item && r.score >= 10) break;
       }
     }
     if (!best && pa) {
       for (const qTitle of qTitles) {
-        const r = pickBest(await search({ q: `${pa} ${qTitle}` }), artist, title, duration);
+        const r = consider(await search({ q: `${pa} ${qTitle}` }));
         if (r.item && r.score > bestScore) { best = r.item; bestScore = r.score; }
         if (best) break;
       }
@@ -852,6 +1052,62 @@
 
   /* ------------------------------------------------------------- API routing */
 
+  function lyricTextIdentity(item) {
+    const entries = parseLrcLines((item && item.syncedLyrics) || '');
+    if (entries.length) return entries.map((e) => norm(e.text)).join('\n');
+    return norm((item && item.plainLyrics) || '');
+  }
+
+  function buildVersions(poolItems, chosenItem, queryDuration) {
+    const ranked = [];
+    const seen = new Set();
+    (poolItems || []).forEach((item, order) => {
+      if (!item || typeof item !== 'object') return;
+      const key = String(item.id != null ? item.id : '');
+      if (key) {
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      ranked.push({ rank: Number(item._rank) || 0, order, item });
+    });
+    ranked.sort((a, b) => (b.rank - a.rank) || (a.order - b.order));
+    const chosenId = chosenItem && chosenItem.id != null ? String(chosenItem.id) : '';
+    const chosenIdent = chosenItem ? lyricTextIdentity(chosenItem) : '';
+    const byText = new Map();
+    const clusters = [];
+    for (const r of ranked) {
+      const item = r.item;
+      const identity = lyricTextIdentity(item);
+      if (!identity) continue;
+      const isSel = (chosenId && String(item.id != null ? item.id : '') === chosenId) ||
+        (chosenIdent && identity === chosenIdent);
+      if (byText.has(identity)) {
+        if (isSel) byText.get(identity).selected = true;
+        continue;
+      }
+      const q = item._quality || lyricQuality(item, queryDuration);
+      const row = {
+        id: item.id != null ? item.id : null,
+        track: item.trackName || '',
+        artist: item.artistName || '',
+        album: item.albumName || '',
+        duration: item.duration != null ? item.duration : null,
+        synced: !!item.syncedLyrics,
+        lines: q.lines || 0,
+        coverage: q.coverage != null ? q.coverage : null,
+        lastTs: q.last != null ? q.last : null,
+        longGaps: q.longGaps || 0,
+        trust: q.score || 0,
+        variant: (q.variant || []).slice().sort(),
+        lowQuality: isLowTrustQuality(q),
+        selected: !!isSel,
+      };
+      byText.set(identity, row);
+      clusters.push(row);
+    }
+    return clusters.slice(0, 6);
+  }
+
   async function handleLyrics(query) {
     const id = query.get('id');
     const artist = String(query.get('artist') || '').trim();
@@ -859,16 +1115,35 @@
     const album = String(query.get('album') || '').trim();
     const durationNum = Number(query.get('duration')) || 0;
     const fresh = query.get('fresh') === '1';
-    const ownMatchedLyrics = (item, base) => {
+    const preferRaw = String(query.get('prefer') || '').trim();
+    const preferKey = /^\d+$/.test(preferRaw) ? preferRaw : '';
+    const ownMatched = (item, base) => {
       let result = base;
+      let used = item;
       if (item && result) {
         const own = customGet(item.artistName || '', item.trackName || '');
         if (own.entry) {
           const parts = customLyricsParts(own.entry.text);
           const patched = Object.assign({}, item, { syncedLyrics: parts.synced, plainLyrics: parts.plain, _confidence: 'high' });
           const shaped = shapeLyrics(patched, 'Kho của bạn');
-          if (shaped) { shaped.custom = true; shaped.customKey = own.key; shaped.confidence = 'high'; result = shaped; }
+          if (shaped) { shaped.custom = true; shaped.customKey = own.key; shaped.confidence = 'high'; result = shaped; used = patched; }
         }
+      }
+      return { result, item: used };
+    };
+    const attachQuality = (result, usedItem, pool, fallbackItem) => {
+      if (!result || !result.found || result.custom) return result;
+      const q = lyricQuality(usedItem || fallbackItem, durationNum);
+      result.quality = publicQuality(q);
+      if (isLowTrustQuality(q)) result.lowQuality = true;
+      if (pool) {
+        if (usedItem) {
+          const idKey = usedItem.id != null ? String(usedItem.id) : '';
+          const exists = pool.some((p) => String(p.id != null ? p.id : '') === idKey);
+          if (!exists) pool.push(Object.assign({}, usedItem, { _quality: q }));
+        }
+        const versions = buildVersions(pool, usedItem, durationNum);
+        if (versions.length) result.versions = versions;
       }
       return result;
     };
@@ -879,7 +1154,8 @@
       if (!fresh) { const hit = memGet(key); if (hit) return hit; }
       const { status, data } = await httpJson('GET', 'https://lrclib.net/api/get/' + encodeURIComponent(id), LRCLIB_HEADERS);
       const item = status === 200 ? data : null;
-      const result = ownMatchedLyrics(item, shapeLyrics(item, 'LRCLIB') || { found: false });
+      const applied = ownMatched(item, shapeLyrics(item, 'LRCLIB') || { found: false });
+      const result = attachQuality(applied.result, applied.item || item, null, item);
       memSet(key, result);
       return result;
     }
@@ -889,17 +1165,23 @@
     const own = customGet(artist, title);
     if (own.entry) return customTrackResult(own.entry, own.key, durationNum);
 
-    const ck = ['ly-and-1', norm(artist), norm(title), norm(album), Math.round(durationNum)].join('|');
+    const ck = ['ly-and-2', norm(artist), norm(title), norm(album), Math.round(durationNum), 'p' + preferKey].join('|');
     if (!fresh) { const hit = memGet(ck); if (hit) return hit; }
 
     const sharedSearch = new Map();
-    let item = await findLrclibItem(artist, title, durationNum, sharedSearch);
+    const pool = [];
+    let item = await findLrclibItem(artist, title, durationNum, sharedSearch, album, pool);
     if (!item && looksLikeVideoTitle(title)) {
       // messy video title from YouTube/other apps: try parsed song phrases
       item = await findFromNoisyTitle(artist, title, durationNum, sharedSearch);
     }
+    if (preferKey && pool.length) {
+      const picked = pool.find((p) => String(p.id != null ? p.id : '') === preferKey);
+      if (picked) item = Object.assign({}, picked);
+    }
     // lyrics added under the matched (canonical) song title also apply
-    const result = ownMatchedLyrics(item, shapeLyrics(item, 'LRCLIB') || { found: false });
+    const applied = ownMatched(item, shapeLyrics(item, 'LRCLIB') || { found: false });
+    const result = attachQuality(applied.result, applied.item || item, pool, item);
     memSet(ck, result);
     return result;
   }

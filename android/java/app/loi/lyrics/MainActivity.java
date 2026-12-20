@@ -52,7 +52,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Single-activity WebView shell for Lời on Android.
+ * Single-activity WebView shell for Lời bài hát on Android.
  *
  * The web UI from public/ is bundled as APK assets and served from the virtual
  * https origin https://appassets.local (a secure context, so getUserMedia and
@@ -518,7 +518,7 @@ public class MainActivity extends Activity {
             return;
         }
         String js = "(function(){try{"
-                + "var ids=['searchOverlay','settingsOverlay','customOverlay','micOverlay'];"
+                + "var ids=['searchOverlay','settingsOverlay','customOverlay','versionOverlay','micOverlay'];"
                 + "var open=ids.some(function(id){var el=document.getElementById(id);return el&&!el.hidden;});"
                 + "if(open||document.body.classList.contains('focus')){"
                 + "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true;}"
@@ -575,7 +575,7 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("●  LỜI LIVE  ·  kéo để di chuyển");
+        title.setText("●  Lời bài hát  ·  kéo để di chuyển");
         title.setTextColor(0xFFA78BFA);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);

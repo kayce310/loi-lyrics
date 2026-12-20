@@ -932,7 +932,7 @@ a { color: var(--accent); }
 
 /* ---------------------------------------------------------- modals (chung) */
 
-.search-overlay, .settings-overlay, .mic-overlay, .custom-overlay {
+.search-overlay, .settings-overlay, .mic-overlay, .custom-overlay, .version-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -948,6 +948,7 @@ a { color: var(--accent); }
 .search-overlay { z-index: 62; align-items: flex-start; padding-top: 11vh; }
 .settings-overlay { z-index: 64; align-items: flex-start; padding-top: 6vh; padding-bottom: 28px; }
 .custom-overlay { z-index: 66; align-items: flex-start; padding-top: 8vh; padding-bottom: 28px; }
+.version-overlay { z-index: 63; align-items: flex-start; padding-top: 10vh; padding-bottom: 28px; }
 .mic-overlay { z-index: 68; align-items: center; }
 
 @keyframes fade-in { from { opacity: 0; } }
@@ -955,7 +956,7 @@ a { color: var(--accent); }
   from { opacity: 0; transform: translateY(-10px) scale(.975); }
 }
 
-.search-box, .settings-box, .custom-box, .mic-box {
+.search-box, .settings-box, .custom-box, .mic-box, .version-box {
   width: 100%;
   border-radius: 26px;
   border: 1px solid rgba(255, 255, 255, .1);
@@ -1406,6 +1407,93 @@ a { color: var(--accent); }
 }
 .chip-btn.danger:hover { background: rgba(248, 113, 113, .17); border-color: rgba(248, 113, 113, .45); color: #fecaca; }
 
+/* Chọn bản lời */
+.version-box { width: min(620px, 100%); }
+.version-track { color: var(--text-soft) !important; font-weight: 600; }
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 4px;
+  max-height: 56vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .14) transparent;
+}
+.version-list::-webkit-scrollbar { width: 8px; }
+.version-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 999px; }
+
+.version-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 13px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .03);
+  color: var(--text);
+  text-align: left;
+  transition: background .18s, border-color .18s;
+}
+.version-item:hover, .version-item:focus-visible {
+  background: rgba(255, 255, 255, .07);
+  border-color: rgba(255, 255, 255, .1);
+  outline: none;
+}
+.version-item.selected {
+  background: linear-gradient(135deg, rgba(167, 139, 250, .16), rgba(56, 189, 248, .08));
+  border-color: rgba(167, 139, 250, .4);
+}
+.version-check {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .18);
+  color: transparent;
+  font-size: .72rem;
+  font-weight: 800;
+}
+.version-item.selected .version-check {
+  background: linear-gradient(135deg, #c4b5fd, #7dd3fc);
+  border-color: transparent;
+  color: #0b0b12;
+}
+.version-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.version-top { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.version-name { font-size: .92rem; font-weight: 700; }
+.version-item.low .version-name { color: #fde3b0; }
+.version-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  background: rgba(167, 139, 250, .16);
+  color: #ddd3ff;
+  white-space: nowrap;
+}
+.version-badge.ok { background: rgba(52, 211, 153, .14); color: #b5f4d6; }
+.version-badge.warn { background: rgba(251, 191, 36, .14); color: #fde68a; }
+.version-sub { font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.version-meta { font-size: .73rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+.version-foot { padding: 10px 22px 18px; font-size: .76rem; line-height: 1.5; color: var(--dim); }
+
+.foot-btn.version-btn {
+  border-color: rgba(167, 139, 250, .55);
+  background: linear-gradient(135deg, rgba(167, 139, 250, .28), rgba(56, 189, 248, .18));
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(139, 92, 246, .18), inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+.foot-btn.version-btn:hover {
+  background: linear-gradient(135deg, rgba(167, 139, 250, .4), rgba(56, 189, 248, .26));
+  border-color: rgba(196, 181, 253, .8);
+}
+
 /* -------------------------------------------------------------- mic modal */
 
 .mic-box {
@@ -1644,8 +1732,8 @@ body.focus .line { font-size: clamp(1.4rem, 2.7vw, 2.05rem); }
   .line.active::before { left: -10px; }
   .empty { margin-top: 4vh; }
   .search-overlay { padding-top: 8vh; }
-  .settings-overlay, .custom-overlay { padding: 10px; padding-top: 4vh; }
-  .settings-box, .custom-box, .search-box { border-radius: 22px; }
+  .settings-overlay, .custom-overlay, .version-overlay { padding: 10px; padding-top: 4vh; }
+  .settings-box, .custom-box, .search-box, .version-box { border-radius: 22px; }
   .settings-body { max-height: calc(100dvh - 120px); padding-left: 15px; padding-right: 15px; }
   .settings-head { padding: 18px 15px 13px; }
   .steps li { padding: 12px 12px 13px 44px; }
@@ -1672,7 +1760,7 @@ body:not(.platform-android) .settings-section[data-platform="android"] { display
 html, body { overscroll-behavior-y: none; }
 body { -webkit-tap-highlight-color: transparent; }
 button, select, a, input, textarea, label { touch-action: manipulation; }
-.search-overlay, .settings-overlay, .mic-overlay, .custom-overlay { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.search-overlay, .settings-overlay, .mic-overlay, .custom-overlay, .version-overlay { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 
 @supports (padding: env(safe-area-inset-top)) {
   .topbar { padding-top: calc(16px + env(safe-area-inset-top)); }
@@ -1682,7 +1770,7 @@ button, select, a, input, textarea, label { touch-action: manipulation; }
     padding-right: calc(clamp(16px, 4vw, 48px) + env(safe-area-inset-right));
     padding-bottom: calc(56px + env(safe-area-inset-bottom));
   }
-  .search-overlay, .settings-overlay, .mic-overlay, .custom-overlay {
+  .search-overlay, .settings-overlay, .mic-overlay, .custom-overlay, .version-overlay {
     padding-left: calc(10px + env(safe-area-inset-left));
     padding-right: calc(10px + env(safe-area-inset-right));
   }
@@ -1699,7 +1787,7 @@ button, select, a, input, textarea, label { touch-action: manipulation; }
   .top-actions { gap: 4px; flex: 1; justify-content: flex-end; }
   .icon-btn { width: 40px; height: 40px; }
   .search-overlay { padding-top: calc(8vh + env(safe-area-inset-top)); }
-  .settings-overlay, .custom-overlay {
+  .settings-overlay, .custom-overlay, .version-overlay {
     padding-top: calc(4vh + env(safe-area-inset-top));
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }

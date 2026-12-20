@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Lời</string>
+    <string name="app_name">Lời bài hát</string>
     <string name="sc_search_short">Tìm lời</string>
     <string name="sc_search_long">Tìm lời nhanh để hát theo</string>
     <string name="sc_focus_short">Hát ngay</string>

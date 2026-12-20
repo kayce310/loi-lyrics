@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="Logo Lời">
+  <img src="docs/icon.png" width="104" height="104" alt="Logo Lời bài hát">
 </p>
 
-<h1 align="center">Lời</h1>
+<h1 align="center">Lời bài hát</h1>
 
 <p align="center"><b>Biết bài đang nghe, hiện lời ngay.</b></p>
 
@@ -24,9 +24,9 @@
   <b>Tiếng Việt</b> · <a href="README.en.md">English</a>
 </p>
 
-![Giao diện Lời trên Windows](docs/screenshot.png)
+![Giao diện Lời bài hát trên Windows](docs/screenshot.png)
 
-**Lời** là ứng dụng nhỏ gọn, miễn phí và mã nguồn mở giúp bạn xem lời bài hát đồng bộ cho bất cứ thứ gì đang phát: YouTube hay Spotify trên máy, nhạc trong quán cà phê cần “nghe để đoán bài”, nhạc từ điện thoại, hoặc âm thanh phát ra từ loa ngoài. Không tài khoản, không quảng cáo, không theo dõi.
+**Lời bài hát** là ứng dụng nhỏ gọn, miễn phí và mã nguồn mở giúp bạn xem lời bài hát đồng bộ cho bất cứ thứ gì đang phát: YouTube hay Spotify trên máy, nhạc trong quán cà phê cần “nghe để đoán bài”, nhạc từ điện thoại, hoặc âm thanh phát ra từ loa ngoài. Không tài khoản, không quảng cáo, không theo dõi.
 
 ## Mục lục
 
@@ -58,6 +58,7 @@
 
 - **Lời đồng bộ từ [LRCLIB](https://lrclib.net)** — tự cuộn và tô sáng đúng câu đang hát; màu giao diện chuyển theo ảnh bìa.
 - **Tự xác nhận trước khi hiện lời** — chỉ hiển thị khi tên bài, nghệ sĩ và thời lượng khớp; thiếu căn cứ thì báo “chưa tìm thấy lời” kèm các lựa chọn thay thế (nghe trực tiếp để đoán lại bài, tự thêm lời, tìm bản khác…), thay vì hiện lời của bài khác.
+- **Chọn đúng bản lời, không lấy bản đầu tiên** — LRCLIB có thể có nhiều bản ghi cho cùng một bài (bản gốc, bản live, remix, bản cắt cụt). Lời chấm điểm từng bản theo độ phủ thời lượng, khoảng trống bất thường, mật độ câu, nhãn phiên bản (live/remix/cover) và độ khớp thời lượng để chọn bản đầy đủ, tin cậy nhất; nút **Đổi bản lời (N)** cho phép xem và chuyển sang bản khác, lựa chọn được ghi nhớ theo bài. Chọn phải bản thiếu lời sẽ có cảnh báo rõ.
 - **Hiểu tiêu đề YouTube đa ngôn ngữ** — bóc `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, tách `Ca sĩ - Bài hát` / `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`… Kể cả tiêu đề video dài kiểu “Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em...”: app tách cụm, bỏ đoạn mào đầu và tìm đúng bài có lời đồng bộ nằm trong tiêu đề (kèm ghi chú “khớp theo tên bài + thời lượng”).
 - **Video playlist hoặc tổng hợp** — với video dài không có lời riêng, Lời tìm đúng video (tên + kênh + thời lượng), đọc tracklist có mốc thời gian trong phần mô tả, hiện lời của bài đang phát và tự chuyển khi video sang bài kế tiếp (kể cả khi tua lùi).
 - **Bản live và concert** — dùng bản live nếu LRCLIB có bản khớp thời lượng; nếu không, lời được hiện ở dạng văn bản kèm cảnh báo và có thể khớp nhịp lại từ câu đang hát.
@@ -74,18 +75,19 @@
 - **Nghe trực tiếp âm thanh máy** (Windows) — thu 8 giây âm thanh hệ thống đang phát (WASAPI loopback, không dùng micro) cho nguồn cùng máy ẩn tên bài; phát hiện im lặng để nhắc bạn thay vì gửi đoạn rỗng.
 - **Nghe bằng micro** — cho mọi âm thanh phát ra loa: trên điện thoại, đưa máy lại gần loa trong quán cà phê, quán ăn, buổi tiệc…; trước đây dành cho thiết bị khác ở bản Windows.
 
-### Ứng dụng Android thật (`Loi-android.apk`)
+### Ứng dụng Android thật (`LoiBaiHat-android.apk`)
 
 - **Nghe & đoán bài quanh bạn** — bấm micro, ghi 8 giây, Lời đoán tên bài + ca sĩ rồi tự tìm lời đồng bộ.
 - **Tìm lời nhanh để hát theo** — gõ tên bài hoặc ca sĩ là có lời đồng bộ; lịch sử *Gần đây* mở lại nhanh; phím tắt ngoài màn hình chính **Tìm lời** và **Hát ngay**.
 - **Tự hiện lời khi phát nhạc trên điện thoại** — sau khi bật quyền truy cập thông báo một lần, Lời chỉ đọc bài đang phát của **app nhạc & trình duyệt** (Spotify, YouTube Music, YouTube, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…); **không đọc tin nhắn, thông báo mạng xã hội** hay app nào khác. Nhiều nguồn cùng lúc có ưu tiên và tự chuyển nguồn. Danh sách app được phép hiển thị ngay trong Cài đặt.
 - **Chế độ hát & livestream** — chế độ tập trung toàn màn hình (giữ màn hình luôn sáng) và **Nổi lời**: khung lời nổi trên ứng dụng khác, kéo được, tự chạy theo bài đang phát hoặc chuyển câu bằng tay — tiện cho livestream, quay video, hát karaoke.
+- **Chọn bản lời thông minh** — cùng cơ chế chấm điểm độ tin cậy và nút **Đổi bản lời** như bản Windows; bản đang dùng và lựa chọn của bạn được ghi nhớ trên điện thoại.
 - **Kho lời của bạn**, **sao chép lời**, giao diện tối tối ưu một tay. Chi tiết: [`docs/ANDROID.md`](docs/ANDROID.md).
 
 ### Giao diện và nền tảng
 
 - Giao diện tối, kính mờ, màu chuyển theo bài; lịch sử *Gần đây* có ảnh thu nhỏ; chế độ **tập trung** toàn màn hình; tôn trọng `prefers-reduced-motion`.
-- **Một file `Loi.exe`** cho Windows — không cần cài đặt hay Python; hoặc chạy trực tiếp từ mã nguồn.
+- **Một file `LoiBaiHat.exe`** cho Windows — không cần cài đặt hay Python; hoặc chạy trực tiếp từ mã nguồn.
 - **Cài như ứng dụng (PWA)** trên Edge/Chrome, kèm lối tắt “Tìm bài hát” và “Chế độ tập trung”.
 
 ## Ảnh chụp
@@ -102,25 +104,25 @@
 
 ## Tải về
 
-### Windows — `Loi.exe`
+### Windows — `LoiBaiHat.exe`
 
-**[Tải `Loi.exe` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** từ trang Releases.
+**[Tải `LoiBaiHat.exe` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** từ trang Releases.
 
 1. Nhấp đúp để chạy — app mở trong cửa sổ riêng (Edge/Chrome ở chế độ app), không cần cài đặt.
 2. Yêu cầu Windows 10/11. Không cần cài Python khi dùng bản `.exe`.
 3. Lần đầu chạy, Windows SmartScreen có thể cảnh báo vì file chưa ký số — bấm **More info → Run anyway**.
 
-Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:startup`, rồi kéo lối tắt của `Loi.exe` vào thư mục vừa mở.
+Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:startup`, rồi kéo lối tắt của `LoiBaiHat.exe` vào thư mục vừa mở.
 
-### Android — `Loi-android.apk`
+### Android — `LoiBaiHat-android.apk`
 
-**[Tải `Loi-android.apk` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** (cùng trang Releases, khoảng 1 MB), yêu cầu Android 7.0 trở lên.
+**[Tải `LoiBaiHat-android.apk` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** (cùng trang Releases, khoảng 1 MB), yêu cầu Android 7.0 trở lên.
 
 1. Mở file `.apk` trên điện thoại; lần đầu Android sẽ hỏi cho phép **cài đặt từ nguồn không xác định** — bật cho trình quản lý tệp/trình duyệt đang mở file rồi bấm **Cài đặt**.
-2. Mở **Lời**. Muốn *Nghe & đoán bài*: vào **Cài đặt** (bánh răng) dán token AudD (lấy miễn phí, có bản dùng thử tại [dashboard.audd.io](https://dashboard.audd.io/)) rồi bấm **Lưu cài đặt**.
+2. Mở **Lời bài hát**. Muốn *Nghe & đoán bài*: vào **Cài đặt** (bánh răng) dán token AudD (lấy miễn phí, có bản dùng thử tại [dashboard.audd.io](https://dashboard.audd.io/)) rồi bấm **Lưu cài đặt**.
 3. Khi được hỏi, cấp quyền **Micro** (cho nút nghe & đoán bài), **Hiển thị trên ứng dụng khác** (cho nút *Nổi lời*) và **Truy cập thông báo** (cho *Tự nhận nhạc đang phát*). Không bật cũng dùng được tìm lời, kho lời của bạn và chế độ tập trung.
 
-> **Cập nhật bản mới:** cài đè trực tiếp lên bản cũ (cùng tên gói + cùng khoá ký) — token AudD, kho lời của bạn, lịch sử *Gần đây* và các quyền đã cấp được giữ nguyên. Từ bản 1.6.5, Lời đọc media session trực tiếp từ hệ thống nên tự nhận nhạc ngay cả khi ROM quên gắn lại dịch vụ sau khi cài đè; nếu màn hình chính vẫn hiện nút **“Cấp lại quyền tự nhận nhạc”**, bấm vào đó rồi tắt–bật lại “Lời” trong danh sách Truy cập thông báo (không cần gỡ app).
+> **Cập nhật bản mới:** cài đè trực tiếp lên bản cũ (cùng tên gói + cùng khoá ký) — token AudD, kho lời của bạn, lịch sử *Gần đây* và các quyền đã cấp được giữ nguyên. Từ bản 1.6.5, Lời bài hát đọc media session trực tiếp từ hệ thống nên tự nhận nhạc ngay cả khi ROM quên gắn lại dịch vụ sau khi cài đè; nếu màn hình chính vẫn hiện nút **“Cấp lại quyền tự nhận nhạc”**, bấm vào đó rồi tắt–bật lại “Lời bài hát” trong danh sách Truy cập thông báo (không cần gỡ app). Từ bản 1.7.0, app đổi tên hiển thị thành **Lời bài hát**, thêm cơ chế chọn bản lời theo độ tin cậy và nút **Đổi bản lời** trên cả Windows lẫn Android.
 
 ### Chạy từ mã nguồn (Windows)
 
@@ -145,7 +147,7 @@ Mở <http://127.0.0.1:4783>, bấm biểu tượng **Cài đặt ứng dụng /
 3. **Tự xác nhận** — chấm điểm khớp theo tên bài, nghệ sĩ, thời lượng và lời đồng bộ; xử lý riêng bản live và phân đoạn playlist.
 4. **Hiển thị** — đồng bộ câu đang hát theo thời gian thực; độ lệch và thao tác tap-to-sync được lưu riêng cho từng bài.
 
-Bản Windows là một máy chủ HTTP nhỏ viết bằng Python (chỉ thư viện chuẩn) phục vụ giao diện HTML/CSS/JS thuần, đóng gói bằng PyInstaller thành một file `Loi.exe`. Bản Android là một `WebView` chứa đúng giao diện đó, `android/web/android.js` cài đặt lại các endpoint `/api/*` ngay trên máy (LRCLIB, AudD, kho lời cá nhân), còn `LoiBridge` + `MediaSessionService` cung cấp mạng, media session, micro, khung lời nổi — không cần máy chủ, không cần Gradle.
+Bản Windows là một máy chủ HTTP nhỏ viết bằng Python (chỉ thư viện chuẩn) phục vụ giao diện HTML/CSS/JS thuần, đóng gói bằng PyInstaller thành một file `LoiBaiHat.exe`. Bản Android là một `WebView` chứa đúng giao diện đó, `android/web/android.js` cài đặt lại các endpoint `/api/*` ngay trên máy (LRCLIB, AudD, kho lời cá nhân), còn `LoiBridge` + `MediaSessionService` cung cấp mạng, media session, micro, khung lời nổi — không cần máy chủ, không cần Gradle.
 
 ## Cài đặt kết nối (không bắt buộc)
 
@@ -234,7 +236,7 @@ Trên Android, nút **Back** của hệ thống đóng hộp thoại đang mở 
 
 ## Dựng và kiểm thử
 
-### Windows — `Loi.exe`
+### Windows — `LoiBaiHat.exe`
 
 Yêu cầu Python 3.9+, PyInstaller và Pillow (`pip install pyinstaller pillow` — Pillow chỉ dùng khi kết xuất lại biểu tượng từ `assets/logo.svg`; thiếu Pillow hoặc Edge/Chrome, script giữ nguyên bộ icon đã commit).
 
@@ -249,9 +251,9 @@ python tools\make_logo.py
 python -m PyInstaller --noconfirm --clean Loi.spec
 ```
 
-Kết quả là `dist\Loi.exe` — một file duy nhất, không cần Python khi chạy. Muốn đổi logo, sửa `assets/logo.svg` rồi chạy `python tools\make_logo.py`: script tự kết xuất lại `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, toàn bộ `public/icons/` (192/512, maskable, Apple, `logo.svg`) và mipmap Android (`android/res/mipmap-*/`).
+Kết quả là `dist\LoiBaiHat.exe` — một file duy nhất, không cần Python khi chạy. Muốn đổi logo, sửa `assets/logo.svg` rồi chạy `python tools\make_logo.py`: script tự kết xuất lại `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, toàn bộ `public/icons/` (192/512, maskable, Apple, `logo.svg`) và mipmap Android (`android/res/mipmap-*/`).
 
-### Android — `Loi-android.apk`
+### Android — `LoiBaiHat-android.apk`
 
 Không cần Gradle, Node hay Android Studio; cần **JDK 17+** và **Android SDK** với platform `android-35`, build-tools `35.0.0` (cài bằng `sdkmanager`):
 
@@ -259,7 +261,7 @@ Không cần Gradle, Node hay Android Studio; cần **JDK 17+** và **Android SD
 python android\build_apk.py --sdk "%ANDROID_SDK_ROOT%" --jdk "%JAVA_HOME%"
 ```
 
-Kết quả: `dist\Loi-android.apk` (~1 MB), được ký bằng `android/loi-release.keystore` (keystore công khai cố ý commit để bản cập nhật cài đè lên bản cũ). Phiên bản Android nằm trong `android/version.properties`. Chi tiết kiến trúc và giới hạn: [`docs/ANDROID.md`](docs/ANDROID.md).
+Kết quả: `dist\LoiBaiHat-android.apk` (~1 MB), được ký bằng `android/loi-release.keystore` (keystore công khai cố ý commit để bản cập nhật cài đè lên bản cũ). Phiên bản Android nằm trong `android/version.properties`. Chi tiết kiến trúc và giới hạn: [`docs/ANDROID.md`](docs/ANDROID.md).
 
 ### Kiểm thử
 
@@ -268,9 +270,9 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **51 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
-- **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**.
-- **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: test, dựng `Loi.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: test, dựng `Loi-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
+- **56 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, chọn phiên bản lời theo độ tin cậy (độ phủ, khoảng trống, biến thể live/remix) + cảnh báo bản thiếu lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
+- **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**. Bộ 24 ca “metadata thật” kiểu YouTube/Spotify cũng đạt **24/24** trên cả backend Windows lẫn Android.
+- **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: test, dựng `LoiBaiHat.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: test, dựng `LoiBaiHat-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 
 ## Cấu trúc dự án
 
@@ -295,12 +297,12 @@ loi/
 │  ├─ logo.svg                    nguồn duy nhất của logo
 │  └─ loi.ico, loi-256.png        biểu tượng app
 ├─ tools/make_logo.py             kết xuất logo.svg → .ico, PNG, icon PWA, mipmap Android
-├─ packaging/version_info.txt     metadata file cho Loi.exe
+├─ packaging/version_info.txt     metadata file cho LoiBaiHat.exe
 ├─ docs/
 │  ├─ ANDROID.md                  app Android: tính năng, kiến trúc, cách dựng, giới hạn
 │  └─ *.png                       ảnh chụp cho README
 ├─ tests/                         unit test + bộ QA đa ngôn ngữ
-├─ .github/workflows/build.yml    CI dựng Loi.exe + Loi-android.apk, gắn vào Release khi có tag v*
+├─ .github/workflows/build.yml    CI dựng LoiBaiHat.exe + LoiBaiHat-android.apk, gắn vào Release khi có tag v*
 ├─ Loi.spec, build.bat, start.bat đóng gói và chạy nhanh
 ├─ config.example.json            mẫu cấu hình
 ├─ data/, config.json, loi.log    tự tạo khi chạy (không commit)
@@ -309,7 +311,7 @@ loi/
 
 ## Android
 
-**Đã có APK dùng ngay** (`Loi-android.apk`, Android 7.0+, ~1 MB) trong Releases. Bản Android gồm: nghe & đoán bài quanh bạn bằng micro (AudD) → tên bài + lời đồng bộ; tìm lời nhanh để hát theo; tự hiện lời khi phát nhạc trên Spotify, YouTube Music, trình duyệt…; kho lời của bạn; **Nổi lời** — khung lời nổi cho livestream/quay video; phím tắt ngoài màn hình chính *Tìm lời* / *Hát ngay*.
+**Đã có APK dùng ngay** (`LoiBaiHat-android.apk`, Android 7.0+, ~1 MB) trong Releases. Bản Android gồm: nghe & đoán bài quanh bạn bằng micro (AudD) → tên bài + lời đồng bộ; tìm lời nhanh để hát theo; tự hiện lời khi phát nhạc trên Spotify, YouTube Music, trình duyệt…; kho lời của bạn; **Nổi lời** — khung lời nổi cho livestream/quay video; phím tắt ngoài màn hình chính *Tìm lời* / *Hát ngay*.
 
 Chưa có trên Android: Spotify/Last.fm qua Web API, nguồn phụ NetEase, video playlist YouTube nhiều phân đoạn, nghe trực tiếp âm thanh hệ thống. Kiến trúc, quyền, cách dựng APK và ghi chú kiểm thử nằm trong [`docs/ANDROID.md`](docs/ANDROID.md).
 

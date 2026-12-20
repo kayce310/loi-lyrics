@@ -26,7 +26,7 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -p "test_*.py"
 
-      - name: Build Loi.exe
+      - name: Build LoiBaiHat.exe
         run: |
           python tools/make_logo.py
           python -m PyInstaller --noconfirm --clean Loi.spec
@@ -34,14 +34,14 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Loi-windows
-          path: dist/Loi.exe
+          name: LoiBaiHat-windows
+          path: dist/LoiBaiHat.exe
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Loi.exe
+          files: dist/LoiBaiHat.exe
           generate_release_notes: true
 
   build-android:
@@ -67,18 +67,18 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build Loi-android.apk
+      - name: Build LoiBaiHat-android.apk
         run: python android/build_apk.py
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Loi-android
-          path: dist/Loi-android.apk
+          name: LoiBaiHat-android
+          path: dist/LoiBaiHat-android.apk
 
       - name: Attach Android APK to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Loi-android.apk
+          files: dist/LoiBaiHat-android.apk
           generate_release_notes: true

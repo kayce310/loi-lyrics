@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the Lời Android app (dist/Loi-android.apk) without Gradle.
+"""Builds the Lời bài hát Android app (dist/LoiBaiHat-android.apk) without Gradle.
 
 The APK is a single WebView activity: the web UI from public/ is bundled as
 assets, android/web/android.js is injected into index.html and talks to the
@@ -182,8 +182,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk", default=None)
     ap.add_argument("--jdk", default=None)
-    ap.add_argument("--version-name", default=props.get("versionName", "1.6.0"))
-    ap.add_argument("--version-code", default=props.get("versionCode", "10600"))
+    ap.add_argument("--version-name", default=props.get("versionName", "1.7.0"))
+    ap.add_argument("--version-code", default=props.get("versionCode", "10700"))
     args = ap.parse_args()
 
     sdk = find_sdk(args.sdk)
@@ -253,7 +253,7 @@ def main():
              "-dname", "CN=Loi, OU=Loi, O=Loi, C=VN", "-storetype", "PKCS12"], quiet=True)
 
     DIST.mkdir(exist_ok=True)
-    out_apk = DIST / "Loi-android.apk"
+    out_apk = DIST / "LoiBaiHat-android.apk"
     if out_apk.exists():
         out_apk.unlink()
     call_bt(bt, "apksigner", ["sign", "--ks", str(KEYSTORE), "--ks-pass", f"pass:{KS_PASS}",

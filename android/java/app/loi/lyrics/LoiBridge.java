@@ -131,7 +131,7 @@ public class LoiBridge {
         main.post(() -> {
             try {
                 ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Lời", text == null ? "" : text));
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Lời bài hát", text == null ? "" : text));
             } catch (Exception e) {
                 activity.toast("Không sao chép được");
             }

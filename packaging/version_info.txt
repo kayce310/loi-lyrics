@@ -1,10 +1,10 @@
 # UTF-8
 #
-# Windows file metadata for Loi.exe (used by PyInstaller --version-file).
+# Windows file metadata for LoiBaiHat.exe (used by PyInstaller --version-file).
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 6, 5, 0),
-    prodvers=(1, 6, 5, 0),
+    filevers=(1, 7, 0, 0),
+    prodvers=(1, 7, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,14 +18,14 @@ VSVersionInfo(
         StringTable(
           '040904B0',
           [
-            StringStruct('CompanyName', 'Loi (open source)'),
-            StringStruct('FileDescription', 'Loi - biet bai dang nghe, hien loi ngay'),
-            StringStruct('FileVersion', '1.6.5'),
-            StringStruct('InternalName', 'Loi'),
+            StringStruct('CompanyName', 'Loi bai hat (open source)'),
+            StringStruct('FileDescription', 'Loi bai hat - biet bai dang nghe, hien loi ngay'),
+            StringStruct('FileVersion', '1.7.0'),
+            StringStruct('InternalName', 'LoiBaiHat'),
             StringStruct('LegalCopyright', 'MIT License'),
-            StringStruct('OriginalFilename', 'Loi.exe'),
-            StringStruct('ProductName', 'Loi'),
-            StringStruct('ProductVersion', '1.6.5')
+            StringStruct('OriginalFilename', 'LoiBaiHat.exe'),
+            StringStruct('ProductName', 'Loi bai hat'),
+            StringStruct('ProductVersion', '1.7.0')
           ]
         )
       ]

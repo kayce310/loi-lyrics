@@ -502,5 +502,164 @@ class NetEaseTests(unittest.TestCase):
             server.netease_search, server.netease_lyric = old_search, old_lyric
 
 
+def _lrc_from(times, prefix="line"):
+    return "\n".join(
+        f"[{int(t) // 60:02d}:{t % 60:05.2f}] {prefix} {i + 1}" for i, t in enumerate(times)
+    )
+
+
+# Real-world shape of "Người Im Lặng Gặp Người Hay Nói" on LRCLIB (17 uploads,
+# 9 of them carrying the same truncated 30-line LRC that used to be picked
+# first). IDs/durations/albums mirror the live service; lyrics are synthetic.
+_TITLE = "Người Im Lặng Gặp Người Hay Nói"
+_ARTIST = "HIEUTHUHAI"
+_TRUNC_TIMES = ([0.0] + [15.5 + i * 2.5 for i in range(11)] +
+                [52.3, 55.1, 58.2, 61.4, 64.5, 75.8, 78.2, 80.5, 83.1,
+                 105.3, 108.2, 111.1, 114.0, 135.5, 138.4, 141.2, 144.3, 147.1])
+_FULL72_TIMES = [15.5 + i * (246.8 - 15.5) / 71 for i in range(72)]
+_FULL61_TIMES = ([18.2 + i * (176.0 - 18.2) / 50 for i in range(51)] +
+                 [195.9 + i * (230.7 - 195.9) / 9 for i in range(10)])
+_LIVE69_TIMES = ([20.4 + i * (232.9 - 20.4) / 54 for i in range(55)] +
+                 [252.3 - (54 - i) * 2.2 for i in range(14)])
+_PARTIAL65_TIMES = [31.2 + i * (244.2 - 31.2) / 64 for i in range(65)]
+_LRC_TRUNC_SET = _lrc_from(_TRUNC_TIMES, "truncated")
+_LRC_FULL72 = _lrc_from(_FULL72_TIMES, "full verse")
+_LRC_FULL61 = _lrc_from(_FULL61_TIMES, "alt verse")
+_LRC_LIVE = _lrc_from(_LIVE69_TIMES, "live verse")
+_LRC_PARTIAL = _lrc_from(_PARTIAL65_TIMES, "partial verse")
+
+
+def _version_fixture():
+    def entry(i, dur, album, track, lrc, synced=True):
+        return {"id": i, "trackName": track, "artistName": _ARTIST, "albumName": album,
+                "duration": dur, "syncedLyrics": lrc if synced else None,
+                "plainLyrics": server.strip_lrc(lrc) if lrc else "plain words", "instrumental": False}
+    return [
+        entry(30822384, 256.0, "Người Im Lặng Gặp Người Hay Nói (Single)", _TITLE, _LRC_TRUNC_SET),
+        entry(33156063, 256.0, _TITLE, _TITLE, _LRC_TRUNC_SET),
+        entry(36236102, 256.0, "NhacCuaTui.com", _TITLE, _LRC_TRUNC_SET),
+        entry(36856605, 174.0, _TITLE, _TITLE, _LRC_TRUNC_SET),
+        entry(31500313, 322.0, "HIEUTHUHAI Videos", _TITLE, _LRC_TRUNC_SET),
+        entry(41245611, 256.0, "phukienxehoi24h.vn", _TITLE, _LRC_FULL72),
+        entry(42255970, 256.0, "Dangrangto Radio (2)", _TITLE, _LRC_FULL72),
+        entry(42510681, 256.0, "Mắt Nhắm Mắt Mở", _TITLE, _LRC_FULL72),
+        entry(34244259, 255.0, "Mắt Nhắm Mắt Mở", _TITLE, _LRC_FULL61),
+        entry(33615745, 322.0, "Mắt Nhắm Mắt Mở", _TITLE, _LRC_PARTIAL),
+        entry(37557201, 264.0, "Mắt Nhắm Mắt Mở (Studio Live Session) - EP",
+              _TITLE + " (Studio Live Session)", _LRC_LIVE),
+    ]
+
+
+class VersionSelectionTests(unittest.TestCase):
+    def test_lyric_quality_prefers_complete_copy(self):
+        items = {it["id"]: it for it in _version_fixture()}
+        q_trunc = server.lyric_quality(items[30822384], 256)
+        q_full = server.lyric_quality(items[42510681], 256)
+        self.assertTrue(q_trunc["hasSynced"])
+        self.assertLess(q_trunc["coverage"], 0.62)
+        self.assertGreater(q_trunc["longGaps"], 0)
+        self.assertGreater(q_full["coverage"], 0.9)
+        self.assertEqual(q_full["longGaps"], 0)
+        self.assertGreater(q_full["score"], q_trunc["score"] + 2.0)
+        self.assertTrue(server.is_low_trust_quality(q_trunc))
+        self.assertFalse(server.is_low_trust_quality(q_full))
+        # synced lyrics much shorter than the plain text are also penalised
+        partial = dict(items[42510681], plainLyrics="\n".join(f"extra line {i}" for i in range(200)))
+        self.assertLess(server.lyric_quality(partial, 256)["score"], q_full["score"])
+
+    def test_pick_best_ignores_order_and_truncated_versions(self):
+        fixtures = _version_fixture()
+        orders = [
+            fixtures,
+            list(reversed(fixtures)),
+            fixtures[5:] + fixtures[:5],
+            fixtures[::2] + fixtures[1::2],
+        ]
+        for order in orders:
+            best, score = server.pick_best(order, _ARTIST, _TITLE, 256, album="")
+            self.assertIsNotNone(best)
+            self.assertEqual(best["id"], 42510681)  # full 72-line official album copy
+            self.assertEqual(best["_confidence"], "high")
+            self.assertGreater(score, 10)
+            self.assertGreater(best["_quality"]["coverage"], 0.9)
+        # even without any duration the truncated uploads must not win
+        best, _ = server.pick_best(list(reversed(fixtures)), _ARTIST, _TITLE, 0)
+        self.assertEqual(best["id"], 42510681)
+        # explicit editions: live session is used when the user plays the live
+        # session, and the long 5:22 upload beats its truncated namesake
+        best, _ = server.pick_best(fixtures, _ARTIST, _TITLE + " (Studio Live Session)", 264)
+        self.assertEqual(best["id"], 37557201)
+        self.assertIn("live", best["_quality"]["variant"])
+        best, _ = server.pick_best(fixtures, _ARTIST, _TITLE, 322)
+        self.assertEqual(best["id"], 33615745)
+        # a clean studio query with the studio duration never picks a live or
+        # far-duration copy
+        best, _ = server.pick_best(fixtures, _ARTIST, _TITLE, 256)
+        self.assertEqual(best["id"], 42510681)
+        self.assertNotIn("live", best["_quality"]["variant"])
+
+    def test_build_versions_clusters_duplicates_and_flags_truncated(self):
+        fixtures = _version_fixture()
+        ranked = server.rank_candidates(fixtures, _ARTIST, _TITLE, 256, "")
+        chosen = ranked[0]
+        versions = server.build_versions(ranked, chosen, 256)
+        ids = [v["id"] for v in versions]
+        self.assertEqual(ids[0], 42510681)
+        self.assertTrue(versions[0]["selected"])
+        self.assertFalse(versions[0]["lowQuality"])
+        # 5 distinct lyric bodies: full72, full61, truncated, partial322, live69
+        self.assertEqual(len(versions), 5)
+        self.assertEqual(sum(1 for v in versions if v["selected"]), 1)
+        trunc = next(v for v in versions if v["lowQuality"])
+        self.assertEqual(trunc["lines"], 30)
+        self.assertTrue(trunc["selected"] is False)
+        live = next(v for v in versions if "live" in (v.get("variant") or []))
+        self.assertEqual(live["id"], 37557201)
+        # identical lyric bodies collapse to one representative (3 truncated uploads -> 1 row)
+        self.assertEqual(len([v for v in versions if v["lines"] == 30]), 1)
+        self.assertNotIn(30822384, [v["id"] for v in versions[1:]])
+
+    def test_handle_lyrics_prefers_saved_version_and_flags_bad_default(self):
+        fixtures = _version_fixture()
+        old_mem, old_disk = server._lyrics_mem, server._disk_cache
+        old_save, old_find = server.save_disk_cache, server.find_best_item
+        server._lyrics_mem, server._disk_cache = {}, {}
+        server.save_disk_cache = lambda: None
+
+        def fake_find(artist, title, album, duration, pool=None):
+            ranked = server.rank_candidates(fixtures, artist, title, duration, album)
+            reading = (artist, title)
+            if pool is not None:
+                pool.extend((reading, it) for it in ranked)
+            best = dict(ranked[0])
+            best["_reading"] = reading
+            return best, [reading]
+
+        server.find_best_item = fake_find
+        try:
+            base = {"artist": _ARTIST, "title": _TITLE, "duration": "256", "fresh": "1"}
+            out = server.handle_lyrics(dict(base))
+            self.assertTrue(out["found"])
+            self.assertEqual(out["id"], 42510681)
+            self.assertEqual(len(out["versions"]), 5)
+            self.assertFalse(out.get("lowQuality"))
+            # saved choice of another valid version is honoured
+            picked = server.handle_lyrics(dict(base, prefer="37557201"))
+            self.assertEqual(picked["id"], 37557201)
+            self.assertTrue(next(v for v in picked["versions"] if v["id"] == 37557201)["selected"])
+            self.assertEqual(sum(1 for v in picked["versions"] if v["selected"]), 1)
+            # unknown / stale saved id falls back to the trusted default
+            stale = server.handle_lyrics(dict(base, prefer="999999"))
+            self.assertEqual(stale["id"], 42510681)
+            # deliberately picking the truncated version warns in the UI payload
+            bad = server.handle_lyrics(dict(base, prefer="30822384"))
+            self.assertEqual(bad["id"], 30822384)
+            self.assertTrue(bad.get("lowQuality"))
+            self.assertLess(bad["quality"]["coverage"], 0.62)
+        finally:
+            server._lyrics_mem, server._disk_cache = old_mem, old_disk
+            server.save_disk_cache, server.find_best_item = old_save, old_find
+
+
 if __name__ == "__main__":
     unittest.main()

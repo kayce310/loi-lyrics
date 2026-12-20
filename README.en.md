@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="Lời logo">
+  <img src="docs/icon.png" width="104" height="104" alt="Lời bài hát logo">
 </p>
 
-<h1 align="center">Lời</h1>
+<h1 align="center">Lời bài hát</h1>
 
 <p align="center"><b>Know what's playing. See the lyrics right away.</b></p>
 
@@ -24,9 +24,9 @@
   <a href="README.md">Tiếng Việt</a> · <b>English</b>
 </p>
 
-![Lời on Windows](docs/screenshot.png)
+![Lời bài hát on Windows](docs/screenshot.png)
 
-**Lời** ("Lyrics" in Vietnamese) is a small, free and open-source app that shows synced lyrics for whatever is playing: YouTube or Spotify on your computer, a song in a café that you want to identify by listening, music from your phone, or audio coming from an external speaker. No account, no ads, no tracking.
+**Lời bài hát** ("Lyrics" in Vietnamese) is a small, free and open-source app that shows synced lyrics for whatever is playing: YouTube or Spotify on your computer, a song in a café that you want to identify by listening, music from your phone, or audio coming from an external speaker. No account, no ads, no tracking.
 
 ## Contents
 
@@ -58,6 +58,7 @@
 
 - **Synced lyrics from [LRCLIB](https://lrclib.net)** — auto-scroll with the line being sung highlighted; the UI palette follows the album art.
 - **Automatic confirmation before showing lyrics** — lyrics are shown only when title, artist and duration agree; when evidence is weak, Lời says "no lyrics found" and offers alternatives (re-listen to identify the song, add your own lyrics, search another version…) instead of showing another song's lyrics.
+- **The right lyric version, not just the first hit** — LRCLIB can hold many uploads for one song (studio, live, remix, truncated). Lời scores every candidate by timestamp coverage, unusual gaps, line density, edition tags (live/remix/cover) and duration fit, so the complete, trustworthy version wins; the **Đổi bản lời (N)** ("Change lyric version") button lists the alternatives, remembers your choice per song, and warns when a picked version looks incomplete.
 - **Multilingual YouTube title parsing** — strips `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, splits `Artist - Song` / `Song | Artist`, K-pop/J-pop/C-pop quote styles, `VEVO` and `- Topic` channels…
 - **YouTube playlist / compilation videos** — for long videos without lyrics of their own, Lời finds the video (title + channel + duration), reads the timestamped tracklist in its description, shows the song at the current position and switches automatically when the video moves on (also when seeking back).
 - **Live recordings and concerts** — a matching live LRCLIB entry is used when available; otherwise lyrics are shown as plain text with a notice and can be re-aligned from the line being sung.
@@ -74,18 +75,19 @@
 - **Listen directly to this PC** (Windows) — captures 8 seconds of the system audio output (WASAPI loopback, no microphone) for same-device players that hide the song title; detects silence and tells you instead of uploading an empty clip.
 - **Listen with the microphone** — for any audio playing out loud: on Android, hold the phone near the speaker in a café, restaurant or party; on Windows, for audio from another device.
 
-### A real Android app (`Loi-android.apk`)
+### A real Android app (`LoiBaiHat-android.apk`)
 
 - **Identify songs around you** — tap the microphone, record 8 seconds, Lời identifies title + artist and fetches synced lyrics.
 - **Quick lyrics lookup for singing along** — type a song or artist and get synced lyrics; *Recent* history for quick access; launcher shortcuts **Find lyrics** and **Sing now**.
 - **Automatic lyrics for phone playback** — after granting notification access once, Lời reads media sessions of **every music app and browser** (Spotify, YouTube Music, YouTube, Zing MP3, music players, Chrome, Cốc Cốc…, modded clients too) and **never reads notification content, messages or social apps**. It queries the system's active sessions directly, so auto-detect keeps working right after installing an update over the old version. Multiple sources get preference and automatic fallback.
 - **Singing & livestream mode** — full-screen focus mode (screen kept awake) and **Float lyrics**: a draggable lyric overlay on top of other apps that follows playback or steps manually — handy for livestreams, recording videos and karaoke.
+- **Smart lyric version selection** — the same trust scoring and **Đổi bản lời** version picker as Windows; the active version and your choice are remembered on the phone.
 - **Your own lyrics**, **copy lyrics**, a dark one-handed UI. Details: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
 
 ### Interface and platforms
 
 - Dark glass UI, colours derived from album art; *Recent* history with thumbnails; full-screen **focus mode**; respects `prefers-reduced-motion`.
-- **One `Loi.exe`** for Windows — no installation or Python required; or run it from source.
+- **One `LoiBaiHat.exe`** for Windows — no installation or Python required; or run it from source.
 - **Installable as an app (PWA)** in Edge/Chrome with "Find lyrics" and "Focus mode" shortcuts.
 
 ## Screenshots
@@ -102,22 +104,22 @@
 
 ## Download
 
-### Windows — `Loi.exe`
+### Windows — `LoiBaiHat.exe`
 
-**[Download the latest `Loi.exe`](https://github.com/kayce310/loi-lyrics/releases/latest)** from the Releases page.
+**[Download the latest `LoiBaiHat.exe`](https://github.com/kayce310/loi-lyrics/releases/latest)** from the Releases page.
 
 1. Double-click to run — the app opens in its own window (Edge/Chrome in app mode); nothing to install.
 2. Requires Windows 10/11. Python is not needed for the `.exe`.
 3. On first launch Windows SmartScreen may warn because the file is not code-signed — click **More info → Run anyway**.
 
-To start Lời with Windows: press `Win + R`, type `shell:startup`, and drop a shortcut to `Loi.exe` into that folder.
+To start Lời with Windows: press `Win + R`, type `shell:startup`, and drop a shortcut to `LoiBaiHat.exe` into that folder.
 
-### Android — `Loi-android.apk`
+### Android — `LoiBaiHat-android.apk`
 
-**[Download the latest `Loi-android.apk`](https://github.com/kayce310/loi-lyrics/releases/latest)** (same Releases page, about 1 MB); requires Android 7.0 or newer.
+**[Download the latest `LoiBaiHat-android.apk`](https://github.com/kayce310/loi-lyrics/releases/latest)** (same Releases page, about 1 MB); requires Android 7.0 or newer.
 
 1. Open the `.apk` on your phone; the first time, Android asks to allow **installing from unknown sources** — allow it for the file manager/browser you opened the file with, then tap **Install**.
-2. Open **Lời**. To use *Identify songs*: open **Settings** (gear) and paste an AudD token (free trial available at [dashboard.audd.io](https://dashboard.audd.io/)), then tap **Save**.
+2. Open **Lời bài hát**. To use *Identify songs*: open **Settings** (gear) and paste an AudD token (free trial available at [dashboard.audd.io](https://dashboard.audd.io/)), then tap **Save**.
 3. Grant **Microphone** (identify songs), **Display over other apps** (for *Float lyrics*) and **Notification access** (for *Automatic lyrics from phone playback*) when asked. The app is still useful without them: search, your own lyrics and focus mode all work.
 
 ### Run from source (Windows)
@@ -141,7 +143,7 @@ Open <http://127.0.0.1:4783> and click **Install app** in the address bar (or me
 3. **Auto-confirm** — score title, artist, duration and synced lyrics; handle live recordings and playlist segments separately.
 4. **Display** — highlight the current line in real time; offsets and tap-to-sync adjustments are stored per track.
 
-The Windows build is a small Python HTTP server (standard library only) serving a plain HTML/CSS/JS interface, packaged by PyInstaller into a single `Loi.exe`. The Android build is a `WebView` bundling the same interface: `android/web/android.js` reimplements the `/api/*` endpoints on-device (LRCLIB, AudD, own lyrics), while `LoiBridge` and `MediaSessionService` provide networking, media sessions, microphone, clipboard and the floating lyric overlay — no server and no Gradle required.
+The Windows build is a small Python HTTP server (standard library only) serving a plain HTML/CSS/JS interface, packaged by PyInstaller into a single `LoiBaiHat.exe`. The Android build is a `WebView` bundling the same interface: `android/web/android.js` reimplements the `/api/*` endpoints on-device (LRCLIB, AudD, own lyrics), while `LoiBridge` and `MediaSessionService` provide networking, media sessions, microphone, clipboard and the floating lyric overlay — no server and no Gradle required.
 
 ## Optional setup
 
@@ -205,7 +207,7 @@ On Android, the system **Back** button closes an open dialog first and then send
 
 ## Build and test
 
-### Windows — `Loi.exe`
+### Windows — `LoiBaiHat.exe`
 
 Requires Python 3.9+, PyInstaller and Pillow (`pip install pyinstaller pillow` — Pillow is only used to re-render icons from `assets/logo.svg`; without Pillow or Edge/Chrome the script keeps the committed icons).
 
@@ -220,9 +222,9 @@ python tools\make_logo.py
 python -m PyInstaller --noconfirm --clean Loi.spec
 ```
 
-The result is `dist\Loi.exe`, a single file that does not need Python. To change the logo, edit `assets/logo.svg` and run `python tools\make_logo.py` — it regenerates `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, all of `public/icons/` (192/512, maskable, Apple, `logo.svg`) and the Android mipmaps (`android/res/mipmap-*/`).
+The result is `dist\LoiBaiHat.exe`, a single file that does not need Python. To change the logo, edit `assets/logo.svg` and run `python tools\make_logo.py` — it regenerates `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, all of `public/icons/` (192/512, maskable, Apple, `logo.svg`) and the Android mipmaps (`android/res/mipmap-*/`).
 
-### Android — `Loi-android.apk`
+### Android — `LoiBaiHat-android.apk`
 
 No Gradle, Node or Android Studio needed; requires **JDK 17+** and the **Android SDK** with platform `android-35` and build-tools `35.0.0` (installable via `sdkmanager`):
 
@@ -230,7 +232,7 @@ No Gradle, Node or Android Studio needed; requires **JDK 17+** and the **Android
 python android\build_apk.py --sdk "%ANDROID_SDK_ROOT%" --jdk "%JAVA_HOME%"
 ```
 
-The result is `dist\Loi-android.apk` (~1 MB), signed with `android/loi-release.keystore` (a public keystore committed on purpose so updates install over older versions). The Android version lives in `android/version.properties`. Architecture and limitations: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
+The result is `dist\LoiBaiHat-android.apk` (~1 MB), signed with `android/loi-release.keystore` (a public keystore committed on purpose so updates install over older versions). The Android version lives in `android/version.properties`. Architecture and limitations: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
 
 ### Tests
 
@@ -239,9 +241,9 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **51 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
-- **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**.
-- **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: tests, `Loi.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: tests, `Loi-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
+- **56 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, trust-based lyric version selection (coverage, gaps, live/remix variants) with incomplete-version warnings, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
+- **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**. The 24-case realistic YouTube/Spotify metadata set also passes **24/24** on both the Windows and Android backends.
+- **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: tests, `LoiBaiHat.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: tests, `LoiBaiHat-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
 
 ## Project structure
 
@@ -266,12 +268,12 @@ loi/
 │  ├─ logo.svg                    single source of truth for the logo
 │  └─ loi.ico, loi-256.png        app icons
 ├─ tools/make_logo.py             renders logo.svg → .ico, PNGs, PWA icons, Android mipmaps
-├─ packaging/version_info.txt     Windows file metadata for Loi.exe
+├─ packaging/version_info.txt     Windows file metadata for LoiBaiHat.exe
 ├─ docs/
 │  ├─ ANDROID.md                  Android app: features, architecture, build, limitations (Vietnamese)
 │  └─ *.png                       README screenshots
 ├─ tests/                         unit tests + multilingual live QA corpus
-├─ .github/workflows/build.yml    CI: Loi.exe + Loi-android.apk, attached to Releases on v* tags
+├─ .github/workflows/build.yml    CI: LoiBaiHat.exe + LoiBaiHat-android.apk, attached to Releases on v* tags
 ├─ Loi.spec, build.bat, start.bat packaging and quick start
 ├─ config.example.json            sample configuration
 ├─ data/, config.json, loi.log    created at runtime (not committed)
@@ -280,7 +282,7 @@ loi/
 
 ## Android
 
-**A ready-to-use APK is available** (`Loi-android.apk`, Android 7.0+, ~1 MB) on the Releases page. It includes: microphone song identification (AudD) → title + synced lyrics; quick lyrics search for singing along; automatic lyrics for Spotify, YouTube Music and browser playback; your own lyrics library; **Float lyrics** — a draggable lyric overlay for livestreams and videos; launcher shortcuts *Find lyrics* / *Sing now*.
+**A ready-to-use APK is available** (`LoiBaiHat-android.apk`, Android 7.0+, ~1 MB) on the Releases page. It includes: microphone song identification (AudD) → title + synced lyrics; quick lyrics search for singing along; automatic lyrics for Spotify, YouTube Music and browser playback; your own lyrics library; **Float lyrics** — a draggable lyric overlay for livestreams and videos; launcher shortcuts *Find lyrics* / *Sing now*.
 
 Not on Android yet: Spotify/Last.fm via Web API, NetEase fallback, multi-segment YouTube playlist videos, direct system-audio capture. Architecture, permissions, build steps and testing notes are in [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
 

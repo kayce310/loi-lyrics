@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lời - biết bài đang nghe, hiện lời ngay.
+"""Lời bài hát - biết bài đang nghe, hiện lời ngay.
 
 A tiny zero-dependency local web app that:
   * detects what is playing on this PC (Windows media sessions) or on your
@@ -863,6 +863,171 @@ def title_variants(title, artist):
     return out or [set(norm(title).split())]
 
 
+# ---- Lyric-version trust -------------------------------------------------
+# LRCLIB often holds many user-submitted entries for the same song: official
+# studio lyrics, live sessions, remixes, plus partial / badly synced uploads.
+# The old picker treated them all alike and kept whichever entry LRCLIB's
+# search happened to return first, so a truncated LRC could shadow a complete
+# one. Trust is now judged from the entry itself (coverage of its declared
+# duration, long gaps between lines, line density, synced/plain agreement,
+# variant tags) and from how well it fits the playing track.
+
+LRC_STAMP_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+
+VARIANT_LIVE_RE = re.compile(
+    r"(?i)\b(live|concert|unplugged|in\s+concert|on\s+stage|live\s+at|live\s+from|"
+    r"live\s+session|studio\s+live\s+session|en\s+vivo|ao\s+vivo)\b")
+VARIANT_REMIX_RE = re.compile(
+    r"(?i)\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|"
+    r"nightcore|slowed|extended\s+mix|club\s+mix)\b")
+VARIANT_COVER_RE = re.compile(
+    r"(?i)\b(cover|karaoke|parody|instrumental|piano\s+version|music\s+box|lullaby)\b")
+VARIANT_ACOUSTIC_RE = re.compile(r"(?i)\b(acoustic)\b")
+JUNK_ALBUM_RE = re.compile(
+    r"(?i)\b(radio|playlist|videos?|chill|đề xuất|de xuat|tuyển tập|tuyen tap|compilation|"
+    r"collection|top\s*\d*|hits?|nonstop|mix|lofi|lo-fi)\b")
+
+
+def _lrc_stamp_time(m):
+    frac = int((m.group(3) or "0").ljust(3, "0")[:3]) / 1000.0
+    return int(m.group(1)) * 60 + int(m.group(2)) + frac
+
+
+def parse_lrc_lines(text):
+    """[(seconds, text)] for non-empty timestamped lines (first stamp per line)."""
+    out = []
+    for raw in (text or "").splitlines():
+        stamps = list(LRC_STAMP_RE.finditer(raw))
+        if not stamps:
+            continue
+        body = LRC_STAMP_RE.sub("", raw).strip()
+        if not body:
+            continue
+        out.append((_lrc_stamp_time(stamps[0]), body))
+    return out
+
+
+def variant_tags(item):
+    """Edition tags (live / remix / cover / acoustic) found on an entry."""
+    text = " ".join(str((item or {}).get(k) or "") for k in ("trackName", "albumName"))
+    tags = set()
+    if VARIANT_LIVE_RE.search(text):
+        tags.add("live")
+    if VARIANT_REMIX_RE.search(text):
+        tags.add("remix")
+    if VARIANT_COVER_RE.search(text):
+        tags.add("cover")
+    if VARIANT_ACOUSTIC_RE.search(text):
+        tags.add("acoustic")
+    return tags
+
+
+def lyric_quality(item, fallback_duration=0):
+    """Trust score (0..~6.5) of one entry's lyrics, plus displayable metrics.
+
+    Penalises lyrics that stop long before the track ends, long internal gaps
+    (missing verses / broken sync), suspiciously low line density and synced
+    lyrics much shorter than the plain text. All of this is computed from the
+    entry itself, so the result does not depend on LRCLIB's result order.
+    """
+    item = item or {}
+    synced = item.get("syncedLyrics") or ""
+    declared = float(item.get("duration") or 0)
+    ref_dur = declared or float(fallback_duration or 0)
+    entries = parse_lrc_lines(synced)
+    tags = variant_tags(item)
+    n = len(entries)
+    if not n:
+        body = norm(item.get("plainLyrics") or "")
+        return {
+            "score": 0.0, "hasSynced": False, "lines": 0, "unique": 0,
+            "coverage": None, "first": None, "last": None, "maxGap": None,
+            "longGaps": 0, "density": None, "declared": declared or None,
+            "variant": tags, "plainChars": len(body),
+        }
+    times = [t for t, _ in entries]
+    texts = [b for _, b in entries]
+    first, last = times[0], times[-1]
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    soft_thr = max(12.0, 0.045 * ref_dur) if ref_dur else 12.0
+    hard_thr = max(20.0, 0.075 * ref_dur) if ref_dur else 20.0
+    long_gaps = sum(1 for g in gaps if g > soft_thr)
+    hard_gaps = sum(1 for g in gaps if g > hard_thr)
+    max_gap = max(gaps) if gaps else 0.0
+
+    score = 0.0
+    coverage = None
+    trailing = None
+    if ref_dur > 0:
+        coverage = last / ref_dur
+        # full song: coverage >= 0.9 -> 3.0; ~0.5 -> 0
+        score += 3.0 * max(0.0, min(1.0, (coverage - 0.5) / 0.4))
+        trailing = ref_dur - last
+        if trailing > max(45.0, 0.2 * ref_dur):
+            score -= 0.5
+    else:
+        score += 1.5
+    # internal gaps: a normal song has < 12s between lines; breaks around a
+    # verse change can be ~15-19s, missing chunks are >= 20s.
+    score += max(0.0, 1.8 - 0.35 * long_gaps - 0.55 * hard_gaps)
+    density = None
+    if ref_dur > 0:
+        density = n / (ref_dur / 60.0)
+        score += 1.4 * max(0.0, min(1.0, (density - 4.0) / 8.0))
+    else:
+        score += 0.7
+    # synced text should hold roughly the same lyrics as the plain text
+    plain = item.get("plainLyrics") or ""
+    if plain and synced:
+        stoks = len(norm(" ".join(texts)).split())
+        ptoks = len(norm(plain).split())
+        if ptoks > 12 and stoks > 0 and ptoks > stoks * 1.3 + 8:
+            score -= 0.6
+    return {
+        "score": round(max(0.0, score), 3),
+        "hasSynced": True,
+        "lines": n,
+        "unique": len({norm(t) for t in texts}),
+        "coverage": round(coverage, 3) if coverage is not None else None,
+        "first": round(first, 2),
+        "last": round(last, 2),
+        "maxGap": round(max_gap, 1),
+        "longGaps": long_gaps,
+        "density": round(density, 2) if density is not None else None,
+        "declared": declared or None,
+        "trailing": round(trailing, 1) if trailing is not None else None,
+        "variant": tags,
+    }
+
+
+def is_low_trust_quality(q):
+    """True when a selected lyrics entry looks visibly incomplete / mis-synced."""
+    if not q or not q.get("hasSynced"):
+        return False
+    cov = q.get("coverage")
+    if cov is not None and cov < 0.62:
+        return True
+    if q.get("longGaps", 0) >= 2 and q.get("score", 0.0) < 3.0:
+        return True
+    if cov is not None and cov < 0.72 and q.get("score", 0.0) < 3.6:
+        return True
+    return False
+
+
+def public_quality(q):
+    """Compact quality block sent to the UI (stored in the lyrics cache)."""
+    if not q:
+        return None
+    return {
+        "lines": q.get("lines", 0),
+        "coverage": q.get("coverage"),
+        "longGaps": q.get("longGaps", 0),
+        "maxGap": q.get("maxGap"),
+        "variant": sorted(q.get("variant") or []),
+        "low": is_low_trust_quality(q),
+    }
+
+
 def score_item(item, artist, title, duration):
     """Plausibility score of one LRCLIB entry for (artist, title, duration).
 
@@ -983,21 +1148,104 @@ def verify_match(item, artist, title, duration):
     }
 
 
-def pick_best(results, artist, title, duration):
-    best, best_score = None, 0.0
-    for item in results:
+def rank_candidates(results, artist, title, duration, album=""):
+    """Every verified entry for one reading, sorted best-first.
+
+    Ordering is deterministic (never depends on LRCLIB's result order):
+      * base title / artist / synced / duration score (score_item)
+      * + lyric trust score (coverage, gaps, density, plain/synced agreement)
+      * - edition mismatch (studio entry for a live title, live session for a
+        studio title, remix/cover extras)
+      * - far-duration entries when a duration-matching entry exists
+      * small bonuses for a clean canonical title and matching album
+    """
+    dur = float(duration or 0)
+    query_tags = variant_tags({"trackName": title, "albumName": album})
+    live_query = bool(query_tags & {"live"})
+    tight_limit = max(10.0, 0.04 * dur) if live_query else max(4.0, 0.02 * dur)
+    clean_t = norm(clean_query_title(title) or title)
+    q_album = norm(album)
+
+    prelim = []
+    for item in results or []:
+        if not isinstance(item, dict):
+            continue
         verdict = verify_match(item, artist, title, duration)
         if not verdict:
             continue
-        score = score_item(item, artist, title, duration)
-        if score is None:
+        base = score_item(item, artist, title, duration)
+        if base is None:
             continue
+        q = lyric_quality(item, duration)
+        item_dur = float(item.get("duration") or 0)
+        dur_diff = abs(item_dur - dur) if (dur and item_dur) else None
+        prelim.append((item, verdict, base, q, dur_diff))
+    if not prelim:
+        return []
+    has_tight = dur > 0 and any(d is not None and d <= tight_limit for (_, _, _, _, d) in prelim)
+
+    ranked = []
+    for order, (item, verdict, base, q, dur_diff) in enumerate(prelim):
+        total = base
         if verdict[0] == "high":
-            score += 1.0
-        if score > best_score:
-            best, best_score = item, score
-            best["_confidence"] = verdict[0]
-    return best, best_score
+            total += 1.0
+        total += min(2.5, q["score"] * 0.4)
+        tags = q.get("variant") or set()
+        extra = tags - query_tags
+        missing = query_tags - tags
+        if extra:
+            total -= 3.0 if ("remix" in extra or "cover" in extra) else 2.5
+        if missing:
+            total -= 2.0
+        if has_tight and dur_diff is not None and dur_diff > tight_limit:
+            total -= 4.0
+        clean_hit = 1 if (clean_t and norm(item.get("trackName")) == clean_t) else 0
+        if clean_hit:
+            total += 0.15
+        album_raw = str(item.get("albumName") or "")
+        a_it = norm(album_raw)
+        if a_it and re.search(r"(?i)(https?://|www\.|\.(?:com|vn|net|org|info|io|me)\b)", album_raw):
+            total -= 0.45  # scraped upload albums like "NhacCuaTui.com" / "phukienxehoi24h.vn"
+        if a_it and JUNK_ALBUM_RE.search(album_raw):
+            total -= 0.25  # playlists / radio rips used as album names
+        if q_album and a_it:
+            if a_it == q_album or a_it in q_album or q_album in a_it:
+                total += 0.4
+        ranked.append({
+            "sort": (
+                round(total, 4),
+                round(q["score"], 4),
+                -(dur_diff if dur_diff is not None else 99999.0),
+                clean_hit,
+                -len(norm(item.get("trackName") or "")),
+                -len(a_it),
+                a_it,
+                str(item.get("id") or ""),
+            ),
+            "order": order,
+            "total": total,
+            "item": item,
+            "confidence": verdict[0],
+            "quality": q,
+        })
+    ranked.sort(key=lambda r: r["sort"], reverse=True)
+    out = []
+    for r in ranked:
+        copy = dict(r["item"])
+        copy["_confidence"] = r["confidence"]
+        copy["_quality"] = r["quality"]
+        copy["_rank"] = round(r["total"], 4)
+        copy["_order"] = r["order"]
+        out.append(copy)
+    return out
+
+
+def pick_best(results, artist, title, duration, album=""):
+    ranked = rank_candidates(results, artist, title, duration, album)
+    if not ranked:
+        return None, 0.0
+    best = ranked[0]
+    return best, float(best.get("_rank") or 0.0)
 
 
 # YouTube hands us video titles like "Artist - Song (Official Music Video) | 4K"
@@ -1324,12 +1572,18 @@ def query_title_variants(title):
     return out[:4]
 
 
-def find_lrclib_item(artist, title, album, duration, search_cache=None):
-    """Best LRCLIB entry for one (artist, title) reading, with its score."""
+def find_lrclib_item(artist, title, album, duration, search_cache=None, pool=None, reading=None):
+    """Best LRCLIB entry for one (artist, title) reading, with its score.
+
+    When ``pool`` is given, every verified candidate from the successful
+    search is appended as ``(reading, ranked_item)`` so the caller can offer
+    alternate lyric versions without extra network calls.
+    """
     q_titles = query_title_variants(title)
     if not q_titles:
         return None, 0.0
     sc = search_cache if search_cache is not None else {}
+    reading_key = reading or (artist, title)
 
     def search(params):
         key = tuple(sorted(params.items()))
@@ -1337,18 +1591,27 @@ def find_lrclib_item(artist, title, album, duration, search_cache=None):
             sc[key] = lrclib_search_params(params)
         return sc[key]
 
+    def consider(results):
+        ranked = rank_candidates(results, artist, title, duration, album)
+        if pool is not None and ranked:
+            for r_item in ranked:
+                pool.append((reading_key, r_item))
+        if not ranked:
+            return None, 0.0
+        return ranked[0], float(ranked[0].get("_rank") or 0.0)
+
     best, best_score = None, 0.0
     pa = primary_artist(artist)
     if pa:
         for q_title in q_titles:
-            item, score = pick_best(search({"track_name": q_title, "artist_name": pa}), artist, title, duration)
+            item, score = consider(search({"track_name": q_title, "artist_name": pa}))
             if item and score > best_score:
                 best, best_score = item, score
             if best:
                 break
     if not best:
         for q_title in q_titles:
-            item, score = pick_best(search({"track_name": q_title}), artist, title, duration)
+            item, score = consider(search({"track_name": q_title}))
             if item and score > best_score:
                 best, best_score = item, score
     if not best and pa:
@@ -1358,7 +1621,7 @@ def find_lrclib_item(artist, title, album, duration, search_cache=None):
                 key = ("q", q)
                 if key not in sc:
                     sc[key] = lrclib_search(q)
-                item, score = pick_best(sc[key], artist, title, duration)
+                item, score = consider(sc[key])
                 if item and score > best_score:
                     best, best_score = item, score
             if best:
@@ -1382,19 +1645,26 @@ def reading_bonus(channel, artist, title):
     return bonus
 
 
-def find_best_item(artist, title, album, duration):
-    """Try every plausible reading of the track and keep the best match."""
+def find_best_item(artist, title, album, duration, pool=None):
+    """Try every plausible reading of the track and keep the best match.
+
+    ``pool`` (optional list) collects ``(reading, ranked_item)`` pairs from
+    every reading, used to build the alternate-versions list.
+    """
     channel = clean_artist(artist)
     candidates = lyrics_candidates(artist, title)
     search_cache = {}
     best, best_total = None, 0.0
     for idx, (cand_artist, cand_title) in enumerate(candidates[:8]):
-        item, score = find_lrclib_item(cand_artist, cand_title, album, duration, search_cache)
+        item, score = find_lrclib_item(cand_artist, cand_title, album, duration, search_cache,
+                                       pool=pool, reading=(cand_artist, cand_title))
         if not item:
             continue
         total = score + reading_bonus(channel, cand_artist, cand_title)
         if total > best_total:
-            best, best_total = item, total
+            best = dict(item)
+            best["_reading"] = (cand_artist, cand_title)
+            best_total = total
         # Cannot do much better than a synced, exact, duration-matched hit
         # whose artist is the channel itself.
         if idx == 0 and score >= 11.0 and not is_generic_artist(channel) and reading_bonus(channel, cand_artist, cand_title) >= 0.5:
@@ -1553,14 +1823,10 @@ def find_from_noisy_title(artist, raw_title, duration, search_cache=None):
     return best
 
 
-LRC_STAMP_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-
-
 def lrc_last_time(text):
     last = 0.0
     for m in LRC_STAMP_RE.finditer(text or ""):
-        frac = int((m.group(3) or "0").ljust(3, "0")[:3]) / 1000.0
-        last = max(last, int(m.group(1)) * 60 + int(m.group(2)) + frac)
+        last = max(last, _lrc_stamp_time(m))
     return last
 
 
@@ -2189,6 +2455,67 @@ def lookup_segment_lyrics(seg):
     return {"found": False}
 
 
+def lyric_text_identity(item):
+    """Normalized lyric body used to collapse duplicate uploads into one version."""
+    entries = parse_lrc_lines((item or {}).get("syncedLyrics") or "")
+    if entries:
+        return "\n".join(norm(t) for _, t in entries)
+    return norm((item or {}).get("plainLyrics") or "")
+
+
+def build_versions(pool_items, chosen_item, query_duration=0):
+    """Distinct lyric versions from the candidate pool, most trusted first.
+
+    Entries with the same normalized lyric body are merged (the best ranked
+    upload represents them); each version carries trust metrics for the UI.
+    """
+    ranked = []
+    seen = set()
+    for order, item in enumerate(pool_items or []):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("id") or "")
+        if key:
+            if key in seen:
+                continue
+            seen.add(key)
+        ranked.append((float(item.get("_rank") or 0.0), -order, item))
+    ranked.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    chosen_id = str((chosen_item or {}).get("id") or "")
+    chosen_ident = lyric_text_identity(chosen_item) if chosen_item else ""
+    by_text = {}
+    clusters = []
+    for _, _, item in ranked:
+        identity = lyric_text_identity(item)
+        if not identity:
+            continue
+        is_sel = (chosen_id and str(item.get("id") or "") == chosen_id) or (chosen_ident and identity == chosen_ident)
+        if identity in by_text:
+            if is_sel:
+                by_text[identity]["selected"] = True
+            continue
+        q = item.get("_quality") or lyric_quality(item, query_duration)
+        row = {
+            "id": item.get("id"),
+            "track": item.get("trackName") or "",
+            "artist": item.get("artistName") or "",
+            "album": item.get("albumName") or "",
+            "duration": item.get("duration"),
+            "synced": bool(item.get("syncedLyrics")),
+            "lines": q.get("lines", 0),
+            "coverage": q.get("coverage"),
+            "lastTs": q.get("last"),
+            "longGaps": q.get("longGaps", 0),
+            "trust": q.get("score", 0.0),
+            "variant": sorted(q.get("variant") or []),
+            "lowQuality": is_low_trust_quality(q),
+            "selected": bool(is_sel),
+        }
+        by_text[identity] = row
+        clusters.append(row)
+    return clusters[:6]
+
+
 def handle_lyrics(query):
     track_id = query.get("id")
     artist = (query.get("artist") or "").strip()
@@ -2223,6 +2550,11 @@ def handle_lyrics(query):
                     shaped["customKey"] = ckey
                     shaped["confidence"] = "high"
                     result = shaped
+            if not result.get("custom"):
+                q = lyric_quality(item)
+                result["quality"] = public_quality(q)
+                if is_low_trust_quality(q):
+                    result["lowQuality"] = True
         cache_set(key, result)
         return result
 
@@ -2244,9 +2576,12 @@ def handle_lyrics(query):
         return custom_track_result(centry, ckey, duration_num)
 
     ne_flag = "ne" if load_config()["netease"]["enabled"] else "-"
-    key = "|".join(["lr13", str(int(custom_version().split("-")[0] or 0)),
+    prefer_id = (query.get("prefer") or "").strip()
+    prefer_key = prefer_id if prefer_id.isdigit() else ""
+    key = "|".join(["lr14", str(int(custom_version().split("-")[0] or 0)),
                     str(int(custom_version().split("-")[-1] or 0)), ne_flag,
-                    norm(artist), norm(title), norm(album), str(round(duration_num))])
+                    norm(artist), norm(title), norm(album), str(round(duration_num)),
+                    "p" + prefer_key])
     may_be_playlist = pos_num is not None and duration_num >= PLAYLIST_MIN_DURATION
     base_not_found = None
     if not fresh:
@@ -2256,7 +2591,8 @@ def handle_lyrics(query):
                 return hit
             base_not_found = hit
 
-    item, candidates = find_best_item(artist, title, album, duration_num)
+    pool = []
+    item, candidates = find_best_item(artist, title, album, duration_num, pool=pool)
     if not item and looks_like_video_title(title):
         # messy video title from YouTube/other apps: try parsed song phrases
         item = find_from_noisy_title(artist, title, duration_num)
@@ -2266,9 +2602,25 @@ def handle_lyrics(query):
         if item:
             provider = "NetEase"
 
+    # candidates from the reading that actually won (other readings may be
+    # different songs inside a long video title / playlist)
+    pool_ranked = []
+    if item and pool and item.get("_reading"):
+        winning = item.get("_reading")
+        pool_ranked = [p for (rd, p) in pool if rd == winning and isinstance(p, dict)]
+
+    # the listener's saved lyric version for this song (one of the candidates)
+    prefer_selected = False
+    if prefer_key and pool_ranked:
+        for p in pool_ranked:
+            if str(p.get("id") or "") == prefer_key:
+                item = dict(p)
+                prefer_selected = True
+                break
+
     live_playing = is_live_track(title, artist)
     live_version = bool(live_playing and item and has_live_marker(item))
-    if item and live_playing and duration_num:
+    if item and live_playing and duration_num and not prefer_selected:
         item_dur = float(item.get("duration") or 0)
         if not live_version or (item_dur and abs(item_dur - duration_num) > max(10.0, 0.04 * duration_num)):
             live_item = find_live_variant(item, artist, title, duration_num)
@@ -2290,6 +2642,12 @@ def handle_lyrics(query):
             item["_custom_key"] = ckey
             provider = "Kho của bạn"
 
+    if item and item.get("id") is not None and not any(
+            str(p.get("id") or "") == str(item.get("id")) for p in pool_ranked):
+        # chosen outside the normal pool (live variant / synced rescue): include it
+        # so the version picker can mark the active version.
+        pool_ranked.append(dict(item, _quality=item.get("_quality") or lyric_quality(item, duration_num)))
+
     result = shape_lyrics(item, provider=provider)
     if result:
         if item.get("_custom_key"):
@@ -2298,6 +2656,14 @@ def handle_lyrics(query):
             result["confidence"] = "high"
         item_dur = float(item.get("duration") or 0)
         result.update(live_metadata(live_playing, live_version, item_dur, duration_num))
+        if not item.get("_custom_key"):
+            q = lyric_quality(item, duration_num)
+            result["quality"] = public_quality(q)
+            if is_low_trust_quality(q):
+                result["lowQuality"] = True
+            versions = build_versions(pool_ranked, item, duration_num)
+            if versions:
+                result["versions"] = versions
         cache_set(key, result)
         return result
 
@@ -2946,7 +3312,7 @@ def main():
     Handler.port = port
     display_host = "127.0.0.1" if HOST in ("0.0.0.0", "::") else HOST
     url = f"http://{display_host}:{port}"
-    log(f"Lời đang chạy tại {url}")
+    log(f"Lời bài hát đang chạy tại {url}")
     if FROZEN:
         threading.Timer(0.7, lambda: open_app_window(url)).start()
     elif os.environ.get("OPEN_BROWSER") == "1":

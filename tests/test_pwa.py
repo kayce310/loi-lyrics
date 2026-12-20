@@ -72,6 +72,24 @@ class PwaTests(unittest.TestCase):
         self.assertIn("/api/recognize/system", js)
         self.assertIn("handleAppShortcut", js)
 
+    def test_lyrics_version_picker_ui_and_renamed_brand(self):
+        html = (PUBLIC / "index.html").read_text(encoding="utf-8")
+        js = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        css = (PUBLIC / "style.css").read_text(encoding="utf-8")
+        manifest = json.loads((PUBLIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertIn("<title>Lời bài hát</title>", html)
+        self.assertIn('class="brand-name">Lời bài hát</span>', html)
+        self.assertEqual(manifest["short_name"], "Lời bài hát")
+        self.assertIn('id="versionBtn"', html)
+        self.assertIn('id="versionOverlay"', html)
+        self.assertIn('id="versionList"', html)
+        for needle in ("openVersionPicker", "renderVersionList", "pickVersion", "loi.versionPicks",
+                       "params.set('prefer'", "data.lowQuality", "versionLabel"):
+            self.assertIn(needle, js)
+        self.assertIn(".version-item.selected", css)
+        self.assertIn(".version-badge.warn", css)
+        self.assertIn("/api/lyrics", js)  # existing contract untouched
+
     def test_mobile_breakpoint_keeps_lyrics_next_to_now_card(self):
         css = (PUBLIC / "style.css").read_text(encoding="utf-8")
         block = re.search(r"@media \(max-width: 980px\) \{(.*?)\n\}", css, re.S)

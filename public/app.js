@@ -85,6 +85,11 @@
     liveNoticeText: $('liveNoticeText'),
     liveNoticeActions: $('liveNoticeActions'),
     providerText: $('providerText'),
+    versionBtn: $('versionBtn'),
+    versionOverlay: $('versionOverlay'),
+    versionClose: $('versionClose'),
+    versionList: $('versionList'),
+    versionTrack: $('versionTrack'),
     unpinBtn: $('unpinBtn'),
     searchOverlay: $('searchOverlay'),
     searchForm: $('searchForm'),
@@ -97,6 +102,7 @@
     source: 'loi.source',
     recent: 'loi.recent',
     offsets: 'loi.offsets',
+    versionPicks: 'loi.versionPicks',
   };
 
   const state = {
@@ -183,6 +189,37 @@
 
   function trackKey(t) {
     return [t.title || '', t.artist || '', t.album || ''].join('\u0000').toLowerCase();
+  }
+
+  // The listener's chosen lyric version is remembered per song (artist + title,
+  // so the same recording picked from another app reuses it).
+  function normPick(text) {
+    return String(text || '').toLowerCase().replace(/đ/g, 'd')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function versionPickKey(t) {
+    if (!t) return '';
+    return `${normPick(t.artist)}|${normPick(t.title)}`;
+  }
+  function loadVersionPicks() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS.versionPicks) || '{}');
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    } catch { return {}; }
+  }
+  function savedVersionId(t) {
+    if (!t || t.lyricsId) return '';
+    const key = versionPickKey(t);
+    return key ? String(loadVersionPicks()[key] || '') : '';
+  }
+  function rememberVersion(t, id) {
+    const key = versionPickKey(t);
+    if (!key) return;
+    const picks = loadVersionPicks();
+    if (id) picks[key] = String(id);
+    else delete picks[key];
+    try { localStorage.setItem(LS.versionPicks, JSON.stringify(picks)); } catch { /* ignore */ }
   }
 
   function stripLrc(text) {
@@ -496,10 +533,10 @@
     els.androidListenBtn.textContent = on ? 'Mở cài đặt quyền' : 'Bật quyền truy cập thông báo';
     els.androidListenBtn.hidden = on && connected; // nothing more to do once granted & connected
     els.androidListenSub.textContent = !on
-      ? 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát (media session) của app nhạc & trình duyệt, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.'
+      ? 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời bài hát chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát (media session) của app nhạc & trình duyệt, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.'
       : (connected
-        ? 'Đang bật & đã kết nối. Lời đọc media session của app nhạc & trình duyệt (kể cả Spotify, YouTube, YouTube Music, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…) — không bao giờ đọc tin nhắn hay mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram…). Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời → Truy cập thông báo.'
-        : 'Quyền đã được cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Mở cài đặt quyền”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo (hoặc khởi động lại ứng dụng) để kết nối lại.');
+        ? 'Đang bật & đã kết nối. Lời bài hát đọc media session của app nhạc & trình duyệt (kể cả Spotify, YouTube, YouTube Music, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…) — không bao giờ đọc tin nhắn hay mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram…). Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời bài hát → Truy cập thông báo.'
+        : 'Quyền đã được cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Mở cài đặt quyền”, tắt rồi bật lại “Lời bài hát” trong danh sách Truy cập thông báo (hoặc khởi động lại ứng dụng) để kết nối lại.');
     if (!els.androidSupportedApps) return;
     if (!els.androidSupportedApps.dataset.filled && window.LoiHooks && typeof window.LoiHooks.supportedApps === 'function') {
       let apps = [];
@@ -884,6 +921,7 @@
     state.lyricsKey = null;
     hideLiveNotice();
     els.providerText.textContent = '';
+    if (els.versionBtn) els.versionBtn.hidden = true;
     els.stageTools.hidden = true;
     els.lyrics.className = 'lyrics';
     els.lyrics.innerHTML = '';
@@ -892,7 +930,7 @@
       renderLyricsEmpty({
         icon: '🎙️',
         title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
-        text: 'Trang này không gửi tên bài và ca sĩ cho điện thoại. Bấm “Nghe bằng micro” — đưa máy lại gần loa khoảng 8 giây để Lời đoán tên bài và tìm lời. Cần token AudD trong Cài đặt.',
+        text: 'Trang này không gửi tên bài và ca sĩ cho điện thoại. Bấm “Nghe bằng micro” — đưa máy lại gần loa khoảng 8 giây để Lời bài hát đoán tên bài và tìm lời. Cần token AudD trong Cài đặt.',
         actions: [
           { label: 'Nghe bằng micro', run: () => openMic(), primary: true },
           { label: 'Tìm bài thủ công', run: () => openSearch('') },
@@ -914,6 +952,7 @@
   }
 
   function resetView() {
+    closeVersionPicker();
     state.track = null;
     state.lyrics = null;
     state.lines = [];
@@ -933,6 +972,7 @@
     state.idleRendered = true;
     state.playlist = null;
     state.segmentLoading = false;
+    closeVersionPicker();
     hideLiveNotice();
     els.lyrics.className = 'lyrics';
     els.nowCard.classList.remove('playing');
@@ -952,10 +992,11 @@
     els.bg.classList.remove('has-art');
     els.stageSub.textContent = '';
     els.providerText.textContent = '';
+    if (els.versionBtn) els.versionBtn.hidden = true;
     els.stageTools.hidden = true;
     els.unpinBtn.hidden = true;
     updateCustomButton();
-    document.title = 'Lời';
+    document.title = 'Lời bài hát';
 
     els.lyrics.className = 'lyrics';
     els.lyrics.innerHTML = '';
@@ -978,10 +1019,10 @@
         icon: '🎤',
         title: 'Nghe bài gì, hát bài đó',
         text: !access
-          ? 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại — chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội.'
+          ? 'Bấm “Nghe & đoán bài” để Lời bài hát nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời bài hát tự hiện lời khi bạn phát nhạc trên điện thoại — chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội.'
           : (connected
-            ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát (chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội). Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
-            : 'Quyền truy cập thông báo đã cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Cấp lại quyền tự nhận nhạc”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo để tự hiện lời khi phát nhạc.'),
+            ? 'Phát nhạc trên Spotify, YouTube Music… Lời bài hát sẽ tự hiện lời bài đang phát (chỉ đọc app nhạc & trình duyệt, không đọc tin nhắn hay mạng xã hội). Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
+            : 'Quyền truy cập thông báo đã cấp nhưng dịch vụ đọc nhạc chưa kết nối (thường gặp sau khi cài đè bản mới). Bấm “Cấp lại quyền tự nhận nhạc”, tắt rồi bật lại “Lời bài hát” trong danh sách Truy cập thông báo để tự hiện lời khi phát nhạc.'),
         actions,
       });
     } else {
@@ -1041,7 +1082,7 @@
       els.bg.classList.remove('has-art');
     }
 
-    document.title = displayTitleFor(t) + ' • Lời';
+    document.title = displayTitleFor(t) + ' • Lời bài hát';
     els.stageSub.textContent = t.unidentified ? `${t.site || 'Trình duyệt'} · chưa rõ bài` : (t.title || '');
     els.unpinBtn.hidden = !state.pinned;
     updateCustomButton();
@@ -1101,7 +1142,8 @@
   async function loadLyrics(fresh = false) {
     const t = state.track;
     if (!t) return;
-    const key = trackKey(t) + (t.lyricsId ? `#${t.lyricsId}` : '');
+    const savedPick = savedVersionId(t);
+    const key = trackKey(t) + (t.lyricsId ? `#${t.lyricsId}` : '') + (savedPick ? `@${savedPick}` : '');
     state.lyricsKey = key;
     state.lyrics = null;
     state.lines = [];
@@ -1109,8 +1151,10 @@
     state.syncMode = null;
     state.clickSync = false;
     state.customKey = null;
+    closeVersionPicker();
     hideLiveNotice();
     els.providerText.textContent = '';
+    if (els.versionBtn) els.versionBtn.hidden = true;
     els.stageTools.hidden = true;
     updateCustomButton();
     showLyricsSkeleton();
@@ -1124,6 +1168,7 @@
       if (t.album) params.set('album', t.album);
       if (t.duration) params.set('duration', String(Math.round(t.duration)));
       if (fresh) params.set('fresh', '1');
+      if (savedPick) params.set('prefer', savedPick);
       // the live playhead lets the server pick the right chapter of a YouTube
       // playlist/compilation video (and advance to the next song automatically)
       if (!state.pinned) {
@@ -1194,6 +1239,11 @@
       const pl = state.playlist || {};
       const song = [pl.song, pl.artist].filter(Boolean).join(' — ');
       els.liveNoticeText.textContent = `📺 Video danh sách nhạc (${pl.total || 0} bài) — đang ở phân đoạn ${(pl.index || 0) + 1}/${pl.total || 0}: “${song || pl.label || ''}” · ${fmtTime(pl.start || 0)}–${fmtTime(pl.end || 0)}. Lời tự chuyển khi video sang bài kế tiếp.`;
+    } else if (mode === 'low') {
+      els.liveNoticeText.textContent = '⚠️ Bản lời này có vẻ thiếu hoặc lệch nhịp so với bài đang phát — nên chọn bản đầy đủ hơn nếu có.';
+      const versions = Array.isArray(data.versions) ? data.versions : [];
+      if (versions.length >= 2) addNoticeButton('Đổi bản lời', openVersionPicker);
+      addNoticeButton('Tìm bản khác', findOther);
     }
   }
 
@@ -1230,6 +1280,7 @@
     state.activeIndex = -1;
     state.clickSync = false;
     hideLiveNotice();
+    if (els.versionBtn) els.versionBtn.hidden = true;
     const data = state.lyrics;
     const pl = state.playlist;
 
@@ -1269,7 +1320,7 @@
       renderLyricsEmpty({
         icon: '🔎',
         title: 'Chưa tìm thấy lời cho bài này',
-        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài không đúng — ví dụ nhạc trong video TikTok, Facebook chỉ gửi mô tả video thay vì tên bài. Bạn có thể nghe trực tiếp để Lời đoán đúng bài đang phát, tự thêm lời, thử lại, tìm bản khác hoặc tra trên web.',
+        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài không đúng — ví dụ nhạc trong video TikTok, Facebook chỉ gửi mô tả video thay vì tên bài. Bạn có thể nghe trực tiếp để Lời bài hát đoán đúng bài đang phát, tự thêm lời, thử lại, tìm bản khác hoặc tra trên web.',
         actions: [
           { ...listenAction, primary: true },
           { label: 'Thêm lời của bạn', run: () => openCustomEditor() },
@@ -1333,18 +1384,29 @@
       if (pl) showLiveNotice('playlist');
       else if (liveMismatch) showLiveNotice('sync');
       else if (data.live && data.liveVersion) showLiveNotice('live-ok');
+      else if (data.lowQuality) showLiveNotice('low');
     } else {
       els.lyrics.classList.add('plain');
       els.lyrics.textContent = data.plain || stripLrc(data.synced) || 'Không có nội dung lời.';
       els.stageTools.hidden = true;
       if (pl) showLiveNotice('playlist');
       else if (plainMode) showLiveNotice('plain');
+      else if (data.lowQuality) showLiveNotice('low');
     }
 
     let provider = data.provider ? `Lời từ ${data.provider}` : '';
     if (data.provider === 'NetEase') provider += ' · nguồn phụ';
     if (data.confidence === 'medium') provider += ' · khớp theo tên bài + thời lượng';
+    const versions = Array.isArray(data.versions) ? data.versions : [];
+    if (versions.length >= 2) {
+      const selV = versions.find((v) => v.selected) || versions[0];
+      if (selV) provider += ` · ${versionLabel(selV)}${selV.lines ? `, ${selV.lines} câu` : ''}`;
+    }
     els.providerText.textContent = provider;
+    if (els.versionBtn) {
+      els.versionBtn.hidden = versions.length < 2;
+      els.versionBtn.textContent = `Đổi bản lời (${versions.length})`;
+    }
     els.unpinBtn.hidden = !state.pinned;
     updateCustomButton();
     syncOverlay();
@@ -1618,6 +1680,114 @@
     els.searchResults.innerHTML = '';
   }
 
+  /* ------------------------------------------------------- lyric versions */
+
+  function versionLabel(v) {
+    const tags = Array.isArray(v.variant) ? v.variant : [];
+    let name = 'Bản gốc';
+    if (tags.includes('live')) name = 'Bản live';
+    else if (tags.includes('remix')) name = 'Bản remix';
+    else if (tags.includes('cover')) name = 'Bản cover';
+    else if (tags.includes('acoustic')) name = 'Bản acoustic';
+    if (v.lowQuality) name += ' · thiếu lời';
+    return name;
+  }
+
+  function renderVersionList() {
+    if (!els.versionList) return;
+    const data = state.lyrics || {};
+    const versions = Array.isArray(data.versions) ? data.versions : [];
+    const t = state.track || {};
+    if (els.versionTrack) {
+      els.versionTrack.textContent = [t.title || data.track, t.artist || data.artist].filter(Boolean).join(' · ');
+    }
+    els.versionList.innerHTML = '';
+    for (const v of versions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'version-item' + (v.selected ? ' selected' : '') + (v.lowQuality ? ' low' : '');
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', v.selected ? 'true' : 'false');
+      if (v.id != null) btn.dataset.id = String(v.id);
+      if (v.track) btn.title = v.track;
+
+      const check = document.createElement('span');
+      check.className = 'version-check';
+      check.textContent = '✓';
+      check.setAttribute('aria-hidden', 'true');
+
+      const main = document.createElement('span');
+      main.className = 'version-main';
+
+      const top = document.createElement('span');
+      top.className = 'version-top';
+      const name = document.createElement('span');
+      name.className = 'version-name';
+      name.textContent = versionLabel(v);
+      top.append(name);
+      if (v.selected) {
+        const b = document.createElement('span');
+        b.className = 'version-badge ok';
+        b.textContent = 'Đang dùng';
+        top.append(b);
+      }
+      if (v.lowQuality) {
+        const b = document.createElement('span');
+        b.className = 'version-badge warn';
+        b.textContent = 'Chưa đầy đủ';
+        top.append(b);
+      } else if (!(v.variant || []).length && typeof v.coverage === 'number' && v.coverage >= 0.88) {
+        const b = document.createElement('span');
+        b.className = 'version-badge';
+        b.textContent = 'Đầy đủ';
+        top.append(b);
+      }
+
+      const sub = document.createElement('span');
+      sub.className = 'version-sub';
+      sub.textContent = [v.artist, v.album].filter(Boolean).join(' · ') || v.track || '';
+
+      const meta = document.createElement('span');
+      meta.className = 'version-meta';
+      const bits = [];
+      if (v.duration) bits.push(fmtTime(v.duration));
+      if (v.lines) bits.push(`${v.lines} câu`);
+      if (typeof v.coverage === 'number') bits.push(`phủ ${Math.round(v.coverage * 100)}% thời lượng`);
+      meta.textContent = bits.join(' · ');
+
+      main.append(top, sub, meta);
+      btn.append(check, main);
+      btn.addEventListener('click', () => pickVersion(v));
+      els.versionList.append(btn);
+    }
+  }
+
+  function openVersionPicker() {
+    const data = state.lyrics;
+    const versions = data && Array.isArray(data.versions) ? data.versions : [];
+    if (versions.length < 2 || !els.versionOverlay) return;
+    renderVersionList();
+    els.versionOverlay.hidden = false;
+    requestAnimationFrame(() => {
+      const target = els.versionList.querySelector('.version-item.selected') || els.versionList.querySelector('.version-item');
+      if (target) target.focus();
+    });
+  }
+
+  function closeVersionPicker() {
+    if (els.versionOverlay && !els.versionOverlay.hidden) {
+      els.versionOverlay.hidden = true;
+    }
+  }
+
+  function pickVersion(v) {
+    if (!v || !state.track) return;
+    if (v.selected) { closeVersionPicker(); return; }
+    rememberVersion(state.track, v.id);
+    closeVersionPicker();
+    loadLyrics(false);
+  }
+
   async function runSearch(query) {
     const q = (query || '').trim();
     if (!q) return;
@@ -1764,7 +1934,7 @@
     if (!info.ok) {
       if (info.error === 'cancelled') return;
       if (info.error === 'permission') {
-        setMicState('error', 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời → Quyền → cho phép Micro rồi thử lại.');
+        setMicState('error', 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời bài hát → Quyền → cho phép Micro rồi thử lại.');
       } else if (info.error === 'mic-no-audio') {
         setMicState('error', 'Không nhận được tín hiệu từ micro. Có thể ứng dụng khác đang dùng micro hoặc micro đang bị chặn — đóng bớt ứng dụng rồi thử lại nhé.');
       } else if (info.error === 'too-short') {
@@ -1846,7 +2016,7 @@
       setup: 'Chưa có token AudD. Bấm nút bánh răng (Cài đặt) để dán token, hoặc bấm Thử micro để cấp quyền và kiểm tra micro ngay.',
       requesting: 'Bấm “Cho phép” nếu hệ thống hỏi quyền micro.',
       recording: isAndroid()
-        ? 'Đưa máy lại gần loa hoặc nguồn phát khoảng 8 giây — Lời sẽ nghe và đoán tên bài.'
+        ? 'Đưa máy lại gần loa hoặc nguồn phát khoảng 8 giây — Lời bài hát sẽ nghe và đoán tên bài.'
         : 'Dùng khi âm thanh phát từ thiết bị khác (điện thoại, loa ngoài…). Để loa phát gần micro khoảng 8 giây.',
       'sys-listening': 'App đang thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro). Giữ nguyên âm thanh đang phát nhé.',
       recognizing: 'Đang so khớp đoạn âm thanh với cơ sở dữ liệu…',
@@ -1975,7 +2145,7 @@
     } catch (err) {
       setMicState('error', err && err.name === 'NotAllowedError'
         ? (isAndroid()
-          ? 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời → Quyền → cho phép Micro rồi thử lại.'
+          ? 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời bài hát → Quyền → cho phép Micro rồi thử lại.'
           : 'Bạn chưa cho phép dùng micro. Cấp quyền micro cho trang này rồi thử lại.')
         : 'Không mở được micro trên thiết bị này.');
       return;
@@ -2228,6 +2398,12 @@
     if (els.overlayBtn) els.overlayBtn.addEventListener('click', () => { if (window.LoiOverlay) window.LoiOverlay.toggle(); });
     els.unpinBtn.addEventListener('click', unpin);
 
+    if (els.versionBtn) els.versionBtn.addEventListener('click', openVersionPicker);
+    if (els.versionClose) els.versionClose.addEventListener('click', closeVersionPicker);
+    if (els.versionOverlay) els.versionOverlay.addEventListener('mousedown', (e) => {
+      if (e.target === els.versionOverlay) closeVersionPicker();
+    });
+
     els.customBtn.addEventListener('click', openCustomEditor);
     els.customClose.addEventListener('click', closeCustomEditor);
     els.customCancel.addEventListener('click', closeCustomEditor);
@@ -2280,6 +2456,7 @@
           if (!els.customOverlay.hidden) closeCustomEditor();
           else if (!els.settingsOverlay.hidden) closeSettings();
           else if (!els.micOverlay.hidden) closeMic();
+          else if (els.versionOverlay && !els.versionOverlay.hidden) closeVersionPicker();
           else if (!els.searchOverlay.hidden) closeSearch();
           el.blur();
         }
@@ -2296,6 +2473,7 @@
         if (!els.customOverlay.hidden) closeCustomEditor();
         else if (!els.settingsOverlay.hidden) closeSettings();
         else if (!els.micOverlay.hidden) closeMic();
+        else if (els.versionOverlay && !els.versionOverlay.hidden) closeVersionPicker();
         else if (!els.searchOverlay.hidden) closeSearch();
         else if (document.body.classList.contains('focus')) toggleFocus();
       } else if (e.key === '[') {
