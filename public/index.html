@@ -105,7 +105,10 @@
       <div id="lyrics" class="lyrics" tabindex="0" aria-live="polite"></div>
       <div class="stage-foot">
         <span id="providerText" class="provider"></span>
-        <button id="unpinBtn" class="link-btn" hidden>← Quay lại bài đang phát</button>
+        <div class="foot-actions">
+          <button id="customBtn" class="foot-btn" type="button" hidden>Thêm lời của bạn</button>
+          <button id="unpinBtn" class="link-btn" hidden>← Quay lại bài đang phát</button>
+        </div>
       </div>
     </section>
   </main>
@@ -224,11 +227,58 @@
           </ol>
         </section>
 
+        <section class="settings-section">
+          <div class="settings-sec-head">
+            <span class="settings-icon">🎵</span>
+            <div>
+              <h3>Nguồn lời phụ <span class="sec-note">— NetEase Cloud Music</span></h3>
+              <p>Khi LRCLIB chưa có lời (nhiều bài mới hoặc nhạc Việt/Á), app thử tìm trên NetEase. Đây là API không chính thức của NetEase nên có thể ngừng hoạt động hoặc vướng điều khoản — bật nếu bạn thấy hữu ích. Lời tìm được vẫn phải qua bước tự xác nhận tên bài + nghệ sĩ + thời lượng.</p>
+            </div>
+          </div>
+          <label class="switch-row">
+            <input id="setNetease" type="checkbox">
+            <span class="switch-ui" aria-hidden="true"></span>
+            <span class="switch-text">
+              <span class="switch-label">Dùng NetEase làm nguồn lời phụ</span>
+              <span class="switch-sub">Chỉ dùng khi LRCLIB không tìm thấy lời khớp.</span>
+            </span>
+          </label>
+        </section>
+
         <div class="settings-error" id="settingsError" hidden></div>
 
         <div class="settings-foot">
           <button id="settingsCancel" class="chip-btn" type="button">Đóng</button>
           <button id="settingsSave" class="chip-btn chip-primary" type="submit">Lưu cài đặt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="custom-overlay" id="customOverlay" hidden>
+    <div class="custom-box" role="dialog" aria-modal="true" aria-labelledby="customTitle">
+      <div class="settings-head">
+        <div>
+          <h2 id="customTitle">Thêm lời của bạn</h2>
+          <p class="custom-track" id="customTrack"></p>
+        </div>
+        <button id="customClose" class="icon-btn" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <form id="customForm" class="custom-body">
+        <div class="custom-example" aria-hidden="true">
+          <span class="custom-example-title">Lời đồng bộ trông như thế này</span>
+          <code>[00:12.50] Câu hát đầu tiên<br>[00:16.20] Câu hát tiếp theo</code>
+        </div>
+        <textarea id="customText" spellcheck="false" placeholder="Dán lời bài hát vào đây…&#10;&#10;Không có mốc thời gian vẫn được: app sẽ hiện lời dạng văn bản (không tô sáng)."></textarea>
+        <div class="custom-hint">
+          Tự nhận diện: có mốc <code>[phút:giây]</code> → lời đồng bộ; không có → lời văn bản. Lưu trên máy bạn và được ưu tiên hơn kho ngoài.
+        </div>
+        <div class="settings-error" id="customError" hidden></div>
+        <div class="settings-foot custom-foot">
+          <button id="customDelete" class="chip-btn danger" type="button" hidden>Xoá lời đã thêm</button>
+          <span class="custom-spacer"></span>
+          <button id="customCancel" class="chip-btn" type="button">Huỷ</button>
+          <button id="customSave" class="chip-btn chip-primary" type="submit">Lưu lời</button>
         </div>
       </form>
     </div>

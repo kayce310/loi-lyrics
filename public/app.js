@@ -19,6 +19,18 @@
     setSpotifyId: $('setSpotifyId'),
     setLastfmKey: $('setLastfmKey'),
     setLastfmUser: $('setLastfmUser'),
+    setNetease: $('setNetease'),
+    customBtn: $('customBtn'),
+    customOverlay: $('customOverlay'),
+    customForm: $('customForm'),
+    customClose: $('customClose'),
+    customCancel: $('customCancel'),
+    customSave: $('customSave'),
+    customDelete: $('customDelete'),
+    customText: $('customText'),
+    customError: $('customError'),
+    customTrack: $('customTrack'),
+    customTitle: $('customTitle'),
     redirectUriHint: $('redirectUriHint'),
     spotifyStateHint: $('spotifyStateHint'),
     spotifyConnectedBox: $('spotifyConnectedBox'),
@@ -105,6 +117,11 @@
     chosen: null,         // which source is being shown, and why
     sourceLabels: {},     // key -> human label (kept for sources that stopped)
     sourceSig: '',        // avoids rebuilding the <select> while it is open
+    customKey: null,      // key of the listener's own lyrics entry used for this track
+    editingCustomKey: null,
+    customTarget: null,   // track the custom-lyrics dialog was opened for
+    deleteArmed: false,   // two-step confirm for deleting own lyrics
+    deleteTimer: null,
   };
 
   /* ------------------------------------------------------------- helpers */
@@ -291,7 +308,9 @@
       top.append(label, pill);
       const song = document.createElement('span');
       song.className = 'source-song';
-      song.textContent = [a.title, a.artist].filter(Boolean).join(' — ') || '—';
+      song.textContent = a.unidentified
+        ? `Không lộ tên bài${a.site ? ` (${a.site})` : ''} — bấm để xem cách nhận diện`
+        : ([a.title, a.artist].filter(Boolean).join(' — ') || '—');
       main.append(top, song);
       btn.append(dot, main);
       btn.title = isPreferred ? 'Nguồn ưu tiên — nguồn khác sẽ được dùng khi nguồn này dừng' : 'Bấm để ưu tiên nguồn này';
@@ -311,6 +330,10 @@
         note = `Tự động: đang phát từ ${chosen.label}. Bấm một nguồn khác để ưu tiên nguồn đó.`;
       } else if (chosen.reason === 'paused') {
         note = 'Không có nguồn nào đang phát — đang hiện bài gần nhất.';
+      }
+      const current = avail.find((a) => a.key === chosen.key);
+      if (current && current.unidentified) {
+        note += ' Nguồn này không gửi tên bài cho Windows — bấm “Nghe & đoán bài” hoặc chọn nguồn khác.';
       }
     }
     els.sourcesNote.textContent = note;
@@ -337,6 +360,9 @@
     rows.push(s.lastfmConfigured
       ? { icon: '🎧', html: '<b>Last.fm</b> đã cấu hình để lấy bài từ thiết bị khác.' }
       : { icon: '🎧', html: '<b>Last.fm</b> chưa cấu hình. <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
+    if (s.neteaseEnabled) {
+      rows.push({ icon: '🎵', html: '<b>NetEase</b> đang bật làm nguồn lời phụ khi LRCLIB chưa có.' });
+    }
     els.hintPanel.hidden = rows.length === 0;
     els.hintList.innerHTML = '';
     for (const row of rows) {
@@ -376,6 +402,7 @@
         els.setSpotifyId.value = (c.spotify && c.spotify.clientId) || '';
         els.setLastfmKey.value = (c.lastfm && c.lastfm.apiKey) || '';
         els.setLastfmUser.value = (c.lastfm && c.lastfm.username) || '';
+        els.setNetease.checked = !!(c.netease && c.netease.enabled);
         els.redirectUriHint.textContent = data.redirectUri || '';
         if (data.configPath && els.configPathHint) {
           els.configPathHint.textContent = data.configPath;
@@ -405,6 +432,7 @@
       audd: { apiToken: els.setAuddToken.value },
       spotify: { clientId: els.setSpotifyId.value },
       lastfm: { apiKey: els.setLastfmKey.value, username: els.setLastfmUser.value },
+      netease: { enabled: !!els.setNetease.checked },
     };
   }
 
@@ -493,6 +521,122 @@
     }
   }
 
+  /* ---------------------------------------------------- the listener's lyrics */
+
+  function showCustomError(message) {
+    els.customError.textContent = message || '';
+    els.customError.hidden = !message;
+  }
+
+  function armDeleteReset() {
+    state.deleteArmed = false;
+    clearTimeout(state.deleteTimer);
+    els.customDelete.textContent = 'Xoá lời đã thêm';
+  }
+
+  function openCustomEditor() {
+    const t = state.track;
+    if (!t || t.unidentified) return;
+    els.customOverlay.hidden = false;
+    showCustomError('');
+    armDeleteReset();
+    els.customTitle.textContent = state.lyrics && state.lyrics.custom ? 'Sửa lời của bạn' : 'Thêm lời của bạn';
+    els.customTrack.textContent = `${t.title || ''}${t.artist ? ' — ' + t.artist : ''}`;
+    state.customTarget = { title: t.title || '', artist: t.artist || '' };
+    els.customText.value = '';
+    els.customDelete.hidden = true;
+    state.editingCustomKey = null;
+    const params = new URLSearchParams();
+    if (state.lyrics && state.lyrics.customKey) params.set('key', state.lyrics.customKey);
+    else {
+      params.set('artist', t.artist || '');
+      params.set('title', t.title || '');
+    }
+    fetch('/api/custom?' + params.toString(), { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        const entry = data && data.entry;
+        if (entry) {
+          state.editingCustomKey = entry.key;
+          els.customText.value = entry.text || '';
+          els.customDelete.hidden = false;
+          els.customTitle.textContent = 'Sửa lời của bạn';
+        }
+      })
+      .catch(() => { /* adding new lyrics stays possible */ })
+      .finally(() => setTimeout(() => els.customText.focus(), 40));
+  }
+
+  function closeCustomEditor() {
+    els.customOverlay.hidden = true;
+    armDeleteReset();
+  }
+
+  function saveCustomLyrics(event) {
+    event.preventDefault();
+    showCustomError('');
+    const text = els.customText.value.trim();
+    if (!text) {
+      showCustomError('Chưa có lời để lưu. Dán lời bài hát vào ô trên đã nhé.');
+      els.customText.focus();
+      return;
+    }
+    const t = state.customTarget || state.track || {};
+    const payload = state.editingCustomKey
+      ? { key: state.editingCustomKey, text }
+      : { title: t.title || '', artist: t.artist || '', text };
+    els.customSave.disabled = true;
+    els.customSave.textContent = 'Đang lưu…';
+    fetch('/api/custom', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data || !data.ok) {
+          showCustomError((data && data.error) || 'Không lưu được lời.');
+          return;
+        }
+        closeCustomEditor();
+        toast('Đã lưu lời của bạn');
+        loadLyrics(true);
+      })
+      .catch(() => showCustomError('Không lưu được. Kiểm tra app còn đang chạy không.'))
+      .finally(() => {
+        els.customSave.disabled = false;
+        els.customSave.textContent = 'Lưu lời';
+      });
+  }
+
+  function deleteCustomLyrics() {
+    if (!state.editingCustomKey) return;
+    if (!state.deleteArmed) {
+      state.deleteArmed = true;
+      els.customDelete.textContent = 'Bấm lần nữa để xoá';
+      clearTimeout(state.deleteTimer);
+      state.deleteTimer = setTimeout(armDeleteReset, 3500);
+      return;
+    }
+    const key = state.editingCustomKey;
+    fetch('/api/custom/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data || !data.ok) {
+          showCustomError('Không xoá được lời.');
+          return;
+        }
+        closeCustomEditor();
+        toast('Đã xoá lời của bạn');
+        loadLyrics(true);
+      })
+      .catch(() => showCustomError('Không xoá được. Kiểm tra app còn đang chạy không.'));
+  }
+
   /* ----------------------------------------------------------- now playing */
 
   async function pollNow() {
@@ -532,7 +676,7 @@
     if (state.pinned) {
       if (key !== state.lastTrackKey) {
         state.lastTrackKey = key;
-        toast(`Đang phát: ${track.title}`, 'Chuyển', unpin);
+        toast(`Đang phát: ${displayTitleFor(track)}`, 'Chuyển', unpin);
       }
       return;
     }
@@ -546,14 +690,69 @@
     state.playing = !!track.isPlaying;
 
     if (changed) {
-      addRecent(track);
-      state.offset = loadOffset(track);
-      renderOffset();
-      renderTrack();
-      loadLyrics();
+      if (track.unidentified) {
+        // the player did not tell us which song this is: no lyrics lookup
+        state.offset = 0;
+        renderOffset();
+        renderTrack();
+        renderUnidentified();
+      } else {
+        addRecent(track);
+        state.offset = loadOffset(track);
+        renderOffset();
+        renderTrack();
+        loadLyrics();
+      }
     } else {
       renderPlayState();
     }
+  }
+
+  function displayTitleFor(t) {
+    if (!t) return 'Không rõ tên bài';
+    if (t.unidentified) return `Nhạc từ ${t.site || 'trình duyệt'} (chưa rõ bài)`;
+    return t.title || 'Không rõ tên bài';
+  }
+
+  function hueFor(text) {
+    let h = 0;
+    for (let i = 0; i < (text || '').length; i++) h = (h * 31 + (text || '').charCodeAt(i)) % 360;
+    return h;
+  }
+
+  function updateCustomButton() {
+    const t = state.track;
+    const show = !!(t && !state.idleRendered && !t.unidentified);
+    els.customBtn.hidden = !show;
+    els.customBtn.textContent = state.lyrics && state.lyrics.custom ? 'Sửa lời của bạn' : 'Thêm lời của bạn';
+  }
+
+  function renderUnidentified() {
+    const t = state.track;
+    if (!t) return;
+    state.lyrics = null;
+    state.lines = [];
+    state.activeIndex = -1;
+    state.customKey = null;
+    state.syncMode = null;
+    state.clickSync = false;
+    state.lyricsKey = null;
+    hideLiveNotice();
+    els.providerText.textContent = '';
+    els.stageTools.hidden = true;
+    els.lyrics.className = 'lyrics';
+    els.lyrics.innerHTML = '';
+    updateCustomButton();
+    renderLyricsEmpty({
+      icon: '🎙️',
+      title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
+      text: 'Một số trang (như NhacCuaTui) không gửi tên bài và ca sĩ cho Windows. Bật loa và bấm “Nghe & đoán bài” — app nghe 8 giây rồi tự tìm lời. Hoặc chọn nguồn khác ở ô phía trên; nếu chưa có token AudD, mở Cài đặt (bánh răng) để thêm.',
+      actions: [
+        { label: 'Nghe & đoán bài', run: () => openMic(), primary: true },
+        { label: 'Tìm bài thủ công', run: () => openSearch('') },
+      ],
+    });
+    updateCustomButton();
   }
 
   function resetView() {
@@ -561,7 +760,9 @@
     state.lyrics = null;
     state.lines = [];
     state.activeIndex = -1;
+    state.customKey = null;
     state.lastTrackKey = null;
+    state.lyricsKey = null;
     state.basePosition = null;
     state.playing = false;
     state.syncMode = null;
@@ -579,12 +780,15 @@
     els.coverImg.hidden = true;
     els.coverImg.removeAttribute('src');
     els.coverFallback.hidden = false;
+    els.coverFallback.style.background = '';
+    els.coverFallback.textContent = '♪';
     els.progressWrap.hidden = true;
     els.bg.classList.remove('has-art');
     els.stageSub.textContent = '';
     els.providerText.textContent = '';
     els.stageTools.hidden = true;
     els.unpinBtn.hidden = true;
+    updateCustomButton();
     document.title = 'Lời';
 
     els.lyrics.className = 'lyrics';
@@ -613,12 +817,17 @@
     const t = state.track;
     if (!t) return;
     renderPlayState();
-    els.trackTitle.textContent = t.title || 'Không rõ tên bài';
-    els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
-      .filter(Boolean)
-      .join(' • ');
+    if (t.unidentified) {
+      els.trackTitle.textContent = `Đang phát từ ${t.site || 'trình duyệt'}`;
+      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe & đoán bài” bên phải để nhận diện bằng micro.';
+    } else {
+      els.trackTitle.textContent = t.title || 'Không rõ tên bài';
+      els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
+        .filter(Boolean)
+        .join(' • ');
+    }
 
-    if (t.art) {
+    if (t.art && !t.unidentified) {
       els.coverImg.src = t.art;
       els.coverImg.hidden = false;
       els.coverFallback.hidden = true;
@@ -628,13 +837,20 @@
       els.coverImg.hidden = true;
       els.coverImg.removeAttribute('src');
       els.coverFallback.hidden = false;
+      els.coverFallback.textContent = t.unidentified ? '♫' : '♪';
+      const hue = hueFor((t.title || '') + (t.artist || ''));
+      els.coverFallback.style.background =
+        `radial-gradient(120% 120% at 15% 0%, hsla(${hue}, 85%, 70%, .55), transparent 60%),` +
+        `radial-gradient(120% 120% at 100% 100%, hsla(${(hue + 70) % 360}, 85%, 62%, .42), transparent 58%),` +
+        `linear-gradient(150deg, hsl(${hue}, 30%, 17%), hsl(${(hue + 40) % 360}, 35%, 9%))`;
       els.bg.style.backgroundImage = '';
       els.bg.classList.remove('has-art');
     }
 
-    document.title = t.title ? `${t.title} • ${t.artist || 'Lời'}` : 'Lời';
-    els.stageSub.textContent = t.title || '';
+    document.title = displayTitleFor(t) + ' • Lời';
+    els.stageSub.textContent = t.unidentified ? `${t.site || 'Trình duyệt'} · chưa rõ bài` : (t.title || '');
     els.unpinBtn.hidden = !state.pinned;
+    updateCustomButton();
     updateProgressUI();
   }
 
@@ -678,7 +894,7 @@
       for (const act of all) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'chip-btn';
+        btn.className = 'chip-btn' + (act.primary ? ' chip-primary' : '');
         btn.textContent = act.label;
         btn.addEventListener('click', act.run);
         row.append(btn);
@@ -698,9 +914,11 @@
     state.activeIndex = -1;
     state.syncMode = null;
     state.clickSync = false;
+    state.customKey = null;
     hideLiveNotice();
     els.providerText.textContent = '';
     els.stageTools.hidden = true;
+    updateCustomButton();
     showLyricsSkeleton();
 
     const params = new URLSearchParams();
@@ -798,13 +1016,15 @@
     if (!data) {
       els.stageTools.hidden = true;
       els.providerText.textContent = '';
+      state.customKey = null;
       const t = state.track || {};
       const webQuery = `${t.title || ''} ${t.artist || ''} lyrics`.trim();
       renderLyricsEmpty({
         icon: '🔎',
         title: 'Chưa tìm thấy lời cho bài này',
-        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài bị lệch. Bạn có thể thử lại, tìm bản khác, hoặc tra trên web.',
+        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài bị lệch. Bạn có thể tự thêm lời, thử lại, tìm bản khác hoặc tra trên web.',
         actions: [
+          { label: 'Thêm lời của bạn', run: () => openCustomEditor(), primary: true },
           { label: 'Thử lại', run: () => loadLyrics(true) },
           { label: 'Tìm bản khác', run: () => openSearch(`${t.title || ''} ${t.artist || ''}`.trim()) },
           {
@@ -813,8 +1033,11 @@
           },
         ],
       });
+      updateCustomButton();
       return;
     }
+
+    state.customKey = data.customKey || null;
 
     if (data.instrumental) {
       els.providerText.textContent = data.provider || '';
@@ -825,6 +1048,7 @@
         text: 'Bài này là instrumental nên không có lời để hiện.',
         action: null,
       });
+      updateCustomButton();
       return;
     }
 
@@ -862,9 +1086,11 @@
     }
 
     let provider = data.provider ? `Lời từ ${data.provider}` : '';
+    if (data.provider === 'NetEase') provider += ' · nguồn phụ';
     if (data.confidence === 'medium') provider += ' · khớp theo tên bài + thời lượng';
     els.providerText.textContent = provider;
     els.unpinBtn.hidden = !state.pinned;
+    updateCustomButton();
   }
 
   function findActiveLine(time) {
@@ -978,13 +1204,16 @@
   }
 
   function addRecent(track) {
-    if (!track.title) return;
+    if (!track.title || track.unidentified) return;
+    // album art is only kept when it is light (URL or small data URL) so the
+    // recent list can show thumbnails without bloating localStorage
+    const art = track.art && (track.art.startsWith('http') || track.art.length < 30000) ? track.art : null;
     const item = {
       title: track.title,
       artist: track.artist || '',
       album: track.album || '',
       duration: track.duration || null,
-      art: track.art || null,
+      art,
       lyricsId: track.lyricsId || null,
       at: Date.now(),
     };
@@ -992,7 +1221,12 @@
       (x.title || '').toLowerCase() !== (item.title || '').toLowerCase() ||
       (x.artist || '').toLowerCase() !== (item.artist || '').toLowerCase()
     )].slice(0, 8);
-    localStorage.setItem(LS.recent, JSON.stringify(list));
+    try {
+      localStorage.setItem(LS.recent, JSON.stringify(list));
+    } catch {
+      for (const entry of list) entry.art = null;
+      try { localStorage.setItem(LS.recent, JSON.stringify(list)); } catch { /* ignore */ }
+    }
     renderRecent();
   }
 
@@ -1004,11 +1238,28 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'recent-item';
+      const thumb = document.createElement('span');
+      thumb.className = 'recent-thumb';
+      if (item.art) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = item.art;
+        img.addEventListener('error', () => { img.remove(); thumb.textContent = '♪'; });
+        thumb.append(img);
+      } else {
+        thumb.textContent = '♪';
+      }
+      const main = document.createElement('span');
+      main.className = 'recent-main';
       const title = document.createElement('strong');
       title.textContent = item.title;
       const sub = document.createElement('span');
+      sub.className = 'recent-sub';
       sub.textContent = item.artist || 'Không rõ nghệ sĩ';
-      btn.append(title, sub);
+      main.append(title, sub);
+      btn.append(thumb, main);
+      btn.title = `${item.title} — ${item.artist || 'Không rõ nghệ sĩ'}`;
       btn.addEventListener('click', () => pinTrack({ ...item, source: 'manual' }));
       els.recentList.append(btn);
     }
@@ -1460,6 +1711,15 @@
     els.copyBtn.addEventListener('click', copyLyrics);
     els.unpinBtn.addEventListener('click', unpin);
 
+    els.customBtn.addEventListener('click', openCustomEditor);
+    els.customClose.addEventListener('click', closeCustomEditor);
+    els.customCancel.addEventListener('click', closeCustomEditor);
+    els.customForm.addEventListener('submit', saveCustomLyrics);
+    els.customDelete.addEventListener('click', deleteCustomLyrics);
+    els.customOverlay.addEventListener('mousedown', (e) => {
+      if (e.target === els.customOverlay) closeCustomEditor();
+    });
+
     els.sourceSelect.addEventListener('change', () => {
       setPreferredSource(els.sourceSelect.value);
     });
@@ -1500,7 +1760,8 @@
       }
       if (typing) {
         if (e.key === 'Escape') {
-          if (!els.settingsOverlay.hidden) closeSettings();
+          if (!els.customOverlay.hidden) closeCustomEditor();
+          else if (!els.settingsOverlay.hidden) closeSettings();
           else if (!els.micOverlay.hidden) closeMic();
           else if (!els.searchOverlay.hidden) closeSearch();
           el.blur();
@@ -1515,7 +1776,8 @@
       } else if (e.key.toLowerCase() === 'f') {
         toggleFocus();
       } else if (e.key === 'Escape') {
-        if (!els.settingsOverlay.hidden) closeSettings();
+        if (!els.customOverlay.hidden) closeCustomEditor();
+        else if (!els.settingsOverlay.hidden) closeSettings();
         else if (!els.micOverlay.hidden) closeMic();
         else if (!els.searchOverlay.hidden) closeSearch();
         else if (document.body.classList.contains('focus')) toggleFocus();

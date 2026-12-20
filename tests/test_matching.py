@@ -4,7 +4,9 @@
 Run:  python -m unittest discover -s tests -p "test_*.py"
 """
 
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -210,6 +212,130 @@ class MultiSourceTests(unittest.TestCase):
     def test_same_song_helper(self):
         self.assertTrue(server.same_song({"title": "Em", "artist": "Binz"}, {"title": "em", "artist": "Binz, SOOBIN"}))
         self.assertFalse(server.same_song({"title": "Em", "artist": "Binz"}, {"title": "See Tình", "artist": "Binz"}))
+
+    def test_unidentified_player_is_last_resort(self):
+        # a browser tab that only exposes the site's homepage title (NhacCuaTui)
+        nhac = server.make_candidate(
+            {"title": "NhacCuaTui - Nghe nhạc mới HOT nhất", "artist": "", "isPlaying": True, "current": True,
+             "unidentified": True, "site": "NhacCuaTui", "order": 0},
+            "local:edge", ["local"], "Máy này · Edge (1)", 0)
+        spot = self.cand("spotify", ["spotify"], "Spotify · iPhone", True)
+        chosen, reason = server.choose_candidate([nhac, spot], "auto")
+        self.assertEqual(chosen["key"], "spotify")
+        # nothing else playing -> show it (so the UI can offer microphone recognition)
+        chosen, reason = server.choose_candidate([nhac], "auto")
+        self.assertEqual(chosen["key"], "local:edge")
+        self.assertEqual(reason, "auto")
+        # explicitly preferred while playing -> it wins
+        chosen, reason = server.choose_candidate([nhac, spot], "local:edge")
+        self.assertEqual(chosen["key"], "local:edge")
+        self.assertEqual(reason, "preferred")
+
+
+class DetectionTests(unittest.TestCase):
+    def test_placeholder_site_detection(self):
+        self.assertEqual(server.placeholder_site("NhacCuaTui - Nghe nhạc mới HOT nhất, tải nhạc MP3 chất lượng cao"), "NhacCuaTui")
+        self.assertEqual(server.placeholder_site("Spotify – Web Player"), "Spotify")
+        self.assertEqual(server.placeholder_site("Microsoft Edge"), "Trình duyệt")
+        # real songs / normal sessions must not be flagged
+        self.assertIsNone(server.placeholder_site("one life", "charlieonnafriday"))
+        self.assertIsNone(server.placeholder_site("one life"))
+        self.assertIsNone(server.placeholder_site("Radio"))
+        self.assertIsNone(server.placeholder_site("See Tình - Hoàng Thùy Linh | Zing MP3"))
+        self.assertIsNone(server.placeholder_site("Mùa Hè Của Tôi", "Hoàng Dũng"))
+
+
+class CustomLyricsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="loi-test-")
+        self._old_file = server.CUSTOM_FILE
+        self._old_cache = server._custom_cache
+        server.CUSTOM_FILE = Path(self.tmp) / "custom-lyrics.json"
+        server._custom_cache = None
+
+    def tearDown(self):
+        server.CUSTOM_FILE = self._old_file
+        server._custom_cache = self._old_cache
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_parts_detect_lrc(self):
+        synced, plain = server.custom_lyrics_parts("[00:01.00] Một\n[00:03.50] Hai")
+        self.assertTrue(synced)
+        self.assertEqual(plain, "Một\nHai")
+        synced, plain = server.custom_lyrics_parts("Chỉ là văn bản\nDòng hai")
+        self.assertIsNone(synced)
+        self.assertEqual(plain, "Chỉ là văn bản\nDòng hai")
+
+    def test_save_lookup_priority_edit_delete(self):
+        artist, title = "NhacCuaTui", "Nhạc từ NhacCuaTui"
+        res, status = server.custom_handle_save({"artist": artist, "title": title, "text": "[00:05.00] Xin chào\n[00:09.00] Lời của tôi"})
+        self.assertEqual(status, 200)
+        self.assertTrue(res["ok"])
+        key = res["entry"]["key"]
+        self.assertTrue(res["entry"]["synced"])
+        # /api/lyrics now returns the listener's own lyrics first
+        out = server.handle_lyrics({"artist": artist, "title": title, "duration": "313"})
+        self.assertTrue(out["found"])
+        self.assertTrue(out["custom"])
+        self.assertEqual(out["provider"], "Kho của bạn")
+        self.assertEqual(out["customKey"], key)
+        self.assertIn("Lời của tôi", out["synced"])
+        # editing keeps the same key; deleting falls back to the normal search path
+        res, status = server.custom_handle_save({"key": key, "text": "Văn bản thuần\nKhông timestamp"})
+        self.assertEqual(status, 200)
+        self.assertFalse(res["entry"]["synced"])
+        found = server.custom_handle_get({"artist": artist, "title": title})["entry"]
+        self.assertEqual(found["text"], "Văn bản thuần\nKhông timestamp")
+        deleted = server.custom_handle_delete({"key": key})
+        self.assertTrue(deleted["deleted"])
+        self.assertIsNone(server.custom_handle_get({"artist": artist, "title": title})["entry"])
+        # empty text is rejected
+        _, status = server.custom_handle_save({"artist": "a", "title": "b", "text": "   "})
+        self.assertEqual(status, 400)
+
+
+class NetEaseTests(unittest.TestCase):
+    def test_clean_lrc_drops_credits_and_instrumentals(self):
+        raw = ("[00:00.000] 作词 : Thinh Kainz\n[00:01.000] 作曲 : Someone\n[00:17.679]Dòng một\n"
+               "[00:20.000]Dòng hai\n[00:25.000] SP : Label\n[00:26.000] Producer : X\n")
+        cleaned = server.clean_netease_lrc(raw)
+        self.assertIn("Dòng một", cleaned)
+        self.assertIn("Dòng hai", cleaned)
+        self.assertNotIn("作词", cleaned)
+        self.assertNotIn("SP :", cleaned)
+        self.assertEqual(server.clean_netease_lrc("[00:00.000] 纯音乐，请欣赏"), "")
+        self.assertEqual(server.clean_netease_lrc("[ti:Bài hát]\n[ar:Ca sĩ]"), "")
+        self.assertEqual(server.clean_netease_lrc(""), "")
+
+    def test_song_to_item(self):
+        item = server.netease_song_to_item({
+            "id": 123, "name": "Em", "duration": 297000,
+            "artists": [{"name": "Binz"}, {"name": "SOOBIN"}], "album": {"name": "Gặp Lại"},
+        })
+        self.assertEqual(item["trackName"], "Em")
+        self.assertEqual(item["artistName"], "Binz, SOOBIN")
+        self.assertEqual(item["duration"], 297.0)
+        self.assertEqual(item["id"], "123")
+
+    def test_netease_layer_requires_confirmation(self):
+        # fake NetEase search answers; wrong artist / title must be rejected
+        songs = [
+            {"id": 1, "name": "One Life", "duration": 210000, "artists": [{"name": "Sean Paul"}], "album": {"name": "X"}},
+            {"id": 2, "name": "one life", "duration": 182000, "artists": [{"name": "charlieonnafriday"}], "album": {"name": "Y"}},
+        ]
+        calls = {"lyric": []}
+        old_search, old_lyric = server.netease_search, server.netease_lyric
+        try:
+            server.netease_search = lambda q, limit=8: songs if "one life" in q.lower() else []
+            server.netease_lyric = lambda sid: (calls["lyric"].append(str(sid)), "[00:00.000] 作词 : A\n[00:05.000] hello\n[00:09.000] world")[1]
+            item = server.netease_find("", "one life", 182)
+            self.assertIsNotNone(item)
+            self.assertEqual(item["artistName"], "charlieonnafriday")
+            self.assertEqual(calls["lyric"], ["2"])  # only the confirmed song's lyrics were fetched
+            self.assertEqual(item["_confidence"], "medium")  # unknown artist -> never "high"
+            self.assertIsNone(server.netease_find("MONSTAR", "Waiting For You", 240))
+        finally:
+            server.netease_search, server.netease_lyric = old_search, old_lyric
 
 
 if __name__ == "__main__":

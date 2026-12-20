@@ -85,6 +85,8 @@ def load_config():
     spotify = cfg.get("spotify") or {}
     lastfm = cfg.get("lastfm") or {}
     audd = cfg.get("audd") or {}
+    netease = cfg.get("netease") or {}
+    env_netease = (os.environ.get("NETEASE_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
     return {
         "spotify": {
             "clientId": os.environ.get("SPOTIFY_CLIENT_ID") or spotify.get("clientId") or "",
@@ -97,6 +99,9 @@ def load_config():
         },
         "audd": {
             "apiToken": os.environ.get("AUDD_API_TOKEN") or audd.get("apiToken") or "",
+        },
+        "netease": {
+            "enabled": bool(env_netease or netease.get("enabled")),
         },
     }
 
@@ -195,6 +200,41 @@ def app_slug(text):
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
 
+# Some web players (e.g. NhacCuaTui) do not publish song metadata to Windows:
+# the media session only carries the site's generic page title. Detect those so
+# the app can say "unidentified" and offer one-tap microphone recognition
+# instead of searching lyrics for a homepage slogan.
+PLACEHOLDER_HINT_RE = re.compile(
+    r"(?i)(nghe nhạc|nghe nhac|tải nhạc|tai nhac|nhạc mới|nhac moi|nhạc hot|nhac hot|hot nhất|hot nhat|trực tuyến|online|"
+    r"miễn phí|mien phi|chất lượng cao|chat luong cao|free|listen|stream|download|trang chủ|new tab|microsoft edge|google chrome)"
+)
+PLACEHOLDER_SITE_NAMES = [
+    ("NhacCuaTui", re.compile(r"(?i)nhaccuatui|nhạc của tui|nhac cua tui")),
+    ("Zing MP3", re.compile(r"(?i)zing\s*mp3|zingmp3")),
+    ("SoundCloud", re.compile(r"(?i)soundcloud")),
+    ("YouTube", re.compile(r"(?i)^youtube\b")),
+    ("Spotify", re.compile(r"(?i)^spotify\b")),
+    ("Trình duyệt", re.compile(r"(?i)microsoft edge|google chrome|new tab|trang chủ")),
+]
+
+
+def placeholder_site(title, artist=""):
+    """Site name when a media session only exposes a generic page title.
+
+    Only the known site brands + a homepage-style tagline (or a brand-only
+    title with no artist) count, so real songs like "Radio" are never flagged.
+    """
+    t = (title or "").strip()
+    if not t or (artist or "").strip():
+        return None
+    for name, rx in PLACEHOLDER_SITE_NAMES:
+        if rx.search(t):
+            if PLACEHOLDER_HINT_RE.search(t) or len(norm(t).split()) <= 3 or len(t) > 45:
+                return name
+            return None
+    return None
+
+
 def get_local_sessions():
     """Every media session on this PC: YouTube in a browser, Spotify app, VLC..."""
     if os.name != "nt":
@@ -235,10 +275,12 @@ def get_local_sessions():
                 position += now - stamp.timestamp()
         position = max(0.0, position)
         duration = float(item.get("duration") or 0)
-        out.append({
+        artist = (item.get("artist") or "").strip()
+        site = placeholder_site(title, artist)
+        session = {
             "source": "local",
             "title": title,
-            "artist": (item.get("artist") or "").strip(),
+            "artist": artist,
             "album": (item.get("album") or "").strip(),
             "art": item.get("art") or None,
             "isPlaying": playing,
@@ -254,7 +296,23 @@ def get_local_sessions():
             "current": bool(item.get("isCurrent")),
             "order": len(out),
             "appSlug": base,
-        })
+        }
+        if site:
+            session["unidentified"] = True
+            session["site"] = site
+            session["art"] = None
+        out.append(session)
+
+    # Several tabs of the same browser look alike: number them so the picker is clear.
+    counts = {}
+    for c in out:
+        counts[c["label"]] = counts.get(c["label"], 0) + 1
+    seen = {}
+    for c in out:
+        label = c["label"]
+        if counts.get(label, 0) > 1:
+            seen[label] = seen.get(label, 0) + 1
+            c["label"] = f"{label} ({seen[label]})"
     return out
 
 
@@ -385,6 +443,7 @@ def sources_status(port):
         "spotifyConnected": bool(spotify_creds and auth and auth.get("refresh_token")),
         "lastfmConfigured": bool(cfg["lastfm"]["apiKey"] and cfg["lastfm"]["username"]),
         "auddConfigured": bool(cfg["audd"]["apiToken"]),
+        "neteaseEnabled": bool(cfg["netease"]["enabled"]),
     }
 
 
@@ -399,6 +458,7 @@ def handle_get_config(port):
             "spotify": dict(cfg["spotify"]),
             "lastfm": dict(cfg["lastfm"]),
             "audd": dict(cfg["audd"]),
+            "netease": dict(cfg["netease"]),
         },
         "redirectUri": spotify_redirect_uri(port),
         "configPath": str(CONFIG_PATH),
@@ -429,6 +489,11 @@ def handle_save_config(payload, port):
         client_secret = clean_setting(spotify.get("clientSecret"))
     else:
         client_secret = old["spotify"]["clientSecret"]
+    netease_in = payload.get("netease") if isinstance(payload.get("netease"), dict) else None
+    if netease_in is not None and "enabled" in netease_in:
+        netease_enabled = bool(netease_in.get("enabled"))
+    else:
+        netease_enabled = bool(old["netease"]["enabled"])
     cfg = {
         "spotify": {
             "clientId": clean_setting(spotify.get("clientId")),
@@ -441,6 +506,9 @@ def handle_save_config(payload, port):
         },
         "audd": {
             "apiToken": clean_setting(audd.get("apiToken")),
+        },
+        "netease": {
+            "enabled": netease_enabled,
         },
     }
     try:
@@ -528,9 +596,14 @@ def preference_matches(candidate, prefer):
 
 
 def _candidate_rank(c):
-    if "local" in c.get("kinds", []):
+    kinds = c.get("kinds", [])
+    if "local" in kinds:
+        if c.get("unidentified"):
+            # playable, but Windows gave us no song name: use it only when
+            # nothing identifiable is playing
+            return (4, c.get("order", 9))
         return (0 if c.get("current") else 1, c.get("order", 9))
-    if "spotify" in c.get("kinds", []):
+    if "spotify" in kinds:
         return (2, 0)
     return (3, 0)
 
@@ -573,6 +646,8 @@ def public_available(candidates):
             "artist": c.get("artist") or "",
             "device": c.get("device") or "",
             "app": c.get("app") or "",
+            "unidentified": bool(c.get("unidentified")),
+            "site": c.get("site") or "",
         }
         for c in candidates
     ]
@@ -1305,6 +1380,255 @@ def lrc_last_time(text):
     return last
 
 
+# ---- The listener's own lyrics library ------------------------------------
+# Lyrics added in the app are stored locally (data/custom-lyrics.json), keyed
+# by normalized artist + title, and always take priority over external sources.
+
+CUSTOM_FILE = DATA / "custom-lyrics.json"
+_custom_lock = threading.Lock()
+_custom_cache = None
+
+
+def custom_key(artist, title):
+    return norm(artist) + "|" + norm(title)
+
+
+def load_custom_store():
+    global _custom_cache
+    if _custom_cache is None:
+        try:
+            _custom_cache = json.loads(CUSTOM_FILE.read_text(encoding="utf-8"))
+            if not isinstance(_custom_cache, dict):
+                _custom_cache = {}
+        except Exception:
+            _custom_cache = {}
+    return _custom_cache
+
+
+def save_custom_store():
+    try:
+        CUSTOM_FILE.write_text(json.dumps(_custom_cache or {}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def custom_version():
+    store = load_custom_store()
+    stamps = [int(e.get("updatedAt") or 0) for e in store.values() if isinstance(e, dict)]
+    return f"{len(store)}-{max(stamps or [0])}"
+
+
+def custom_get(artist, title):
+    a, t = (artist or "").strip(), (title or "").strip()
+    if not t:
+        return None, None
+    key = custom_key(a, t)
+    entry = load_custom_store().get(key)
+    if isinstance(entry, dict) and (entry.get("text") or "").strip():
+        return key, entry
+    return None, None
+
+
+def custom_lyrics_parts(text):
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return None, None
+    if lrc_last_time(text) > 0:
+        return text, strip_lrc(text) or text
+    return None, text
+
+
+def custom_track_result(entry, key, duration_num):
+    synced, plain = custom_lyrics_parts(entry.get("text"))
+    return {
+        "found": True,
+        "id": None,
+        "track": entry.get("title") or "",
+        "artist": entry.get("artist") or "",
+        "album": "",
+        "duration": duration_num or None,
+        "synced": synced,
+        "plain": plain or "",
+        "instrumental": False,
+        "provider": "Kho của bạn",
+        "confidence": "high",
+        "custom": True,
+        "customKey": key,
+        "live": False,
+        "liveVersion": False,
+        "syncReliable": True,
+        "durationDiff": 0,
+    }
+
+
+def custom_handle_get(query):
+    key = (query.get("key") or "").strip()
+    if key:
+        entry = load_custom_store().get(key)
+        return {"entry": entry if isinstance(entry, dict) else None}
+    _, entry = custom_get(query.get("artist"), query.get("title"))
+    return {"entry": entry}
+
+
+def custom_handle_save(payload):
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "Dữ liệu không hợp lệ."}, 400
+    text = str(payload.get("text") or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return {"ok": False, "error": "Chưa có lời để lưu."}, 400
+    if len(text) > 100_000:
+        return {"ok": False, "error": "Lời quá dài (tối đa 100.000 ký tự)."}, 400
+    with _custom_lock:
+        store = load_custom_store()
+        key = str(payload.get("key") or "").strip()
+        stamp = int(time.time())
+        if key and key in store:
+            store[key]["text"] = text
+            store[key]["synced"] = lrc_last_time(text) > 0
+            store[key]["updatedAt"] = stamp
+        else:
+            title = str(payload.get("title") or "").strip()[:300]
+            artist = str(payload.get("artist") or "").strip()[:300]
+            if not title:
+                return {"ok": False, "error": "Thiếu tên bài."}, 400
+            key = custom_key(artist, title)
+            store[key] = {
+                "key": key,
+                "title": title,
+                "artist": artist,
+                "text": text,
+                "synced": lrc_last_time(text) > 0,
+                "updatedAt": stamp,
+            }
+        save_custom_store()
+        entry = dict(store[key])
+    return {"ok": True, "entry": entry, "version": custom_version()}, 200
+
+
+def custom_handle_delete(payload):
+    key = str((payload or {}).get("key") or "").strip()
+    with _custom_lock:
+        store = load_custom_store()
+        existed = store.pop(key, None) is not None
+        if existed:
+            save_custom_store()
+    return {"ok": True, "deleted": existed, "version": custom_version()}
+
+
+# ---- NetEase Cloud Music: optional secondary lyrics source ----------------
+# Uses NetEase's public web endpoints (not an official, supported API). Every
+# candidate still has to pass the same verify_match() confirmation as LRCLIB.
+
+NETEASE_HEADERS = {"Referer": "https://music.163.com/"}
+NETEASE_CREDIT_RE = re.compile(
+    r"(?i)^\s*(作词|作曲|编曲|制作人|監製|监制|混音|母带|母帶|录音|錄音|和声|和聲|配唱|出品|发行|發行|统筹|企划|策划|原唱|演唱|词|曲|"
+    r"lyrics?\s*by|lyricist|composed?\s*by|composer|arrangers?|arranged\s*by|produced?\s*by|producers?|written\s*by|"
+    r"mixed?\s*by|mix(ing)?|master(ed|ing)?\s*by|recording|recorded\s*(?:at|by)|vocals?|background|publisher|publishing|"
+    r"label|studio|op|sp|isrc)\b\s*[:：]"
+)
+NETEASE_INSTRUMENTAL_RE = re.compile(r"纯音乐|請欣賞|请欣赏|没有填词的纯音乐|此歌曲为没有填词")
+NETEASE_LINE_RE = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$")
+
+
+def clean_netease_lrc(lrc):
+    """Drop lyricist/producer credit lines NetEase prepends; reject instrumental stubs."""
+    kept = []
+    stamps = 0
+    for raw in (lrc or "").replace("\r\n", "\n").split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        m = NETEASE_LINE_RE.match(line)
+        if not m:
+            continue  # [ti:..] / [ar:..] tags are not needed
+        text = m.group(2).strip()
+        if not text:
+            continue
+        if NETEASE_INSTRUMENTAL_RE.search(text):
+            return ""
+        if NETEASE_CREDIT_RE.search(text):
+            continue
+        stamps += 1
+        kept.append(line)
+    return "\n".join(kept) if stamps else ""
+
+
+def netease_search(query, limit=8):
+    url = "https://music.163.com/api/search/get?" + urllib.parse.urlencode({"s": query, "type": 1, "limit": limit, "offset": 0})
+    status, data = http_json(url, headers=NETEASE_HEADERS, timeout=8)
+    songs = ((data or {}).get("result") or {}).get("songs") if isinstance(data, dict) else None
+    return songs if status == 200 and isinstance(songs, list) else []
+
+
+def netease_lyric(song_id):
+    url = f"https://music.163.com/api/song/lyric?id={urllib.parse.quote(str(song_id))}&lv=1&kv=1&tv=-1"
+    status, data = http_json(url, headers=NETEASE_HEADERS, timeout=8)
+    if status != 200 or not isinstance(data, dict):
+        return ""
+    return clean_netease_lrc(((data.get("lrc") or {}).get("lyric")) or "")
+
+
+def netease_song_to_item(song):
+    artists = ", ".join(a.get("name") or "" for a in (song.get("artists") or []) if a.get("name"))
+    album = ((song.get("album") or {}).get("name")) or ""
+    dur_ms = song.get("duration") or 0
+    return {
+        "id": str(song.get("id") or ""),
+        "trackName": song.get("name") or "",
+        "artistName": artists,
+        "albumName": album,
+        "duration": float(dur_ms) / 1000.0 if dur_ms else None,
+        "source": "netease",
+    }
+
+
+def netease_find(artist, title, duration):
+    """Find confirmed lyrics on NetEase for the same track readings tried on LRCLIB."""
+    queries = []
+    for cand_artist, cand_title in lyrics_candidates(artist, title)[:5]:
+        q = " ".join(x for x in (clean_query_title(cand_title) or cand_title, primary_artist(cand_artist)) if x).strip()
+        if q and all(q != existing[0] for existing in queries):
+            queries.append((q, cand_artist, cand_title))
+    for q, rd_artist, rd_title in queries:
+        songs = netease_search(q)
+        if not songs:
+            continue
+        ranked = []
+        seen = set()
+        for song in songs:
+            song_id = str(song.get("id") or "")
+            if not song_id or song_id in seen:
+                continue
+            seen.add(song_id)
+            item = netease_song_to_item(song)
+            # NetEase returns LRC timestamps for every lyric we would use. Mark
+            # that up-front so the confirmation rules that require synced lyrics
+            # (unknown / mismatched artist) can apply; an empty lyric is skipped
+            # below, so the assumption only holds for entries that really have one.
+            item["syncedLyrics"] = "pending"
+            # NetEase search is loose (returns unrelated songs for short titles),
+            # so apply the same strict confirmation as LRCLIB.
+            verdict = verify_match(item, rd_artist, rd_title, duration)
+            if not verdict:
+                verdict = verify_match(item, artist, title, duration)
+            if not verdict:
+                continue
+            score = score_item(item, rd_artist, rd_title, duration) or 0.0
+            if verdict[0] == "high":
+                score += 1.0
+            ranked.append((score, verdict[0], item))
+        ranked.sort(key=lambda x: -x[0])
+        for _, confidence, item in ranked[:3]:
+            lrc = netease_lyric(item["id"])
+            if not lrc:
+                continue
+            item["syncedLyrics"] = lrc
+            item["plainLyrics"] = strip_lrc(lrc)
+            item["_confidence"] = confidence
+            return item
+    return None
+
+
 def shape_lyrics(item, provider="LRCLIB"):
     if not item:
         return None
@@ -1320,7 +1644,7 @@ def shape_lyrics(item, provider="LRCLIB"):
         return None
     return {
         "found": True,
-        "id": item.get("id"),
+        "id": item.get("id") if item.get("source") != "netease" else None,
         "track": item.get("trackName") or "",
         "artist": item.get("artistName") or "",
         "album": item.get("albumName") or "",
@@ -1356,14 +1680,28 @@ def handle_lyrics(query):
         duration_num = float(duration) if duration else 0
     except Exception:
         duration_num = 0
+
+    # 1) lyrics from the listener's own library always win for this track
+    ckey, centry = custom_get(artist, title)
+    if ckey:
+        return custom_track_result(centry, ckey, duration_num)
+
     fresh = query.get("fresh") == "1"
-    key = "|".join(["lr12", norm(artist), norm(title), norm(album), str(round(duration_num))])
+    ne_flag = "ne" if load_config()["netease"]["enabled"] else "-"
+    key = "|".join(["lr13", str(int(custom_version().split("-")[0] or 0)),
+                    str(int(custom_version().split("-")[-1] or 0)), ne_flag,
+                    norm(artist), norm(title), norm(album), str(round(duration_num))])
     if not fresh:
         hit = cache_get(key)
         if hit is not None:
             return hit
 
     item, candidates = find_best_item(artist, title, album, duration_num)
+    provider = "LRCLIB"
+    if not item and load_config()["netease"]["enabled"]:
+        item = netease_find(artist, title, duration_num)
+        if item:
+            provider = "NetEase"
 
     live_playing = is_live_track(title, artist)
     live_version = bool(live_playing and item and has_live_marker(item))
@@ -1374,16 +1712,37 @@ def handle_lyrics(query):
             if live_item:
                 item = live_item
                 live_version = True
+                provider = "LRCLIB"
 
-    result = shape_lyrics(item)
+    # 2) own lyrics added under the matched song/artist (for example added while
+    #    playing the studio track on Spotify) also apply when reached another way
+    if item:
+        ckey, centry = custom_get(item.get("artistName"), item.get("trackName"))
+        if ckey:
+            item = dict(item)
+            synced, plain = custom_lyrics_parts(centry.get("text"))
+            item["syncedLyrics"] = synced
+            item["plainLyrics"] = plain
+            item["_confidence"] = "high"
+            item["_custom_key"] = ckey
+            provider = "Kho của bạn"
+
+    result = shape_lyrics(item, provider=provider)
     if result:
+        if item.get("_custom_key"):
+            result["custom"] = True
+            result["customKey"] = item["_custom_key"]
+            result["confidence"] = "high"
         item_dur = float(item.get("duration") or 0)
         result.update(live_metadata(live_playing, live_version, item_dur, duration_num))
     else:
         result = {"found": False}
     cache_set(key, result)
     return result
-# A live recording is a different audio take: longer intro, applause, ad-libs,
+
+
+# ---- Live versions -------------------------------------------------------
+# # A live recording is a different audio take: longer intro, applause, ad-libs,
 # new verses. Studio timestamps will not line up with it. So:
 #   1. if LRCLIB has a live entry whose duration fits the video, use it;
 #   2. otherwise mark the result as "sync unreliable" so the UI can show plain
@@ -1732,6 +2091,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(handle_lyrics(query))
             if path == "/api/search":
                 return self.send_json(handle_search(query))
+            if path == "/api/custom":
+                return self.send_json(custom_handle_get(query))
             if path == "/api/status":
                 return self.send_json(sources_status(self.port))
             if path == "/api/config":
@@ -1793,6 +2154,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "Dữ liệu không hợp lệ."}, 400)
                 result = handle_save_config(payload, self.port)
                 return self.send_json(result, 200 if result.get("ok") else 400)
+            if parsed.path == "/api/custom":
+                payload = self.read_json_body(limit=600_000)
+                if payload is None:
+                    return self.send_json({"ok": False, "error": "Dữ liệu không hợp lệ."}, 400)
+                result, status = custom_handle_save(payload)
+                return self.send_json(result, status)
+            if parsed.path == "/api/custom/delete":
+                payload = self.read_json_body()
+                if payload is None:
+                    return self.send_json({"ok": False, "error": "Dữ liệu không hợp lệ."}, 400)
+                return self.send_json(custom_handle_delete(payload))
             return self.send_json({"error": "not found"}, 404)
         except Exception as exc:
             try:
