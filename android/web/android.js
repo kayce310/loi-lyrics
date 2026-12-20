@@ -704,6 +704,7 @@
       auddConfigured: !!loadCfg().audd.apiToken,
       neteaseEnabled: false,
       notificationAccess: !!nat.enabled,
+      mediaConnected: nat.connected !== undefined ? !!nat.connected : !!nat.enabled,
     };
   }
 

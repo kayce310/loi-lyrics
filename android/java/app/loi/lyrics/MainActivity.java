@@ -3,6 +3,7 @@ package app.loi.lyrics;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -18,6 +19,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -113,6 +115,15 @@ public class MainActivity extends Activity {
             getWindow().setNavigationBarColor(Color.parseColor("#070810"));
         } catch (Exception ignored) { }
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+
+        // If notification access is already granted but the media listener is not
+        // bound (can happen after an app update or on aggressive ROMs), ask the
+        // system to rebind it right away.
+        try {
+            if (MediaSessionService.notificationAccessGranted(this) && !MediaSessionService.isConnected()) {
+                NotificationListenerService.requestRebind(new ComponentName(this, MediaSessionService.class));
+            }
+        } catch (Exception ignored) { }
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#070810"));

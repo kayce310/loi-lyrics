@@ -485,13 +485,16 @@
   function updateAndroidSettings(status) {
     if (!els.androidListenBtn) return;
     const on = !!(status && status.notificationAccess);
-    els.androidListenPill.textContent = on ? '✓ Đã bật' : 'Chưa bật';
-    els.androidListenPill.classList.toggle('ok', on);
-    els.androidListenBtn.textContent = 'Bật quyền truy cập thông báo';
-    els.androidListenBtn.hidden = on; // already granted: nothing more to open
-    els.androidListenSub.textContent = on
-      ? 'Đang bật. Lời chỉ đọc tên bài, ca sĩ, ảnh bìa và trạng thái phát của app nhạc & trình duyệt được hỗ trợ bên dưới — không đọc nội dung tin nhắn hay thông báo mạng xã hội. Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời → Truy cập thông báo.'
-      : 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát của app nhạc & trình duyệt được hỗ trợ, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.';
+    const connected = !on || status.mediaConnected !== false;
+    els.androidListenPill.textContent = on ? (connected ? '✓ Đã bật' : 'Chưa kết nối') : 'Chưa bật';
+    els.androidListenPill.classList.toggle('ok', on && connected);
+    els.androidListenBtn.textContent = on ? 'Mở cài đặt quyền' : 'Bật quyền truy cập thông báo';
+    els.androidListenBtn.hidden = on && connected; // nothing more to do once granted & connected
+    els.androidListenSub.textContent = !on
+      ? 'Android chỉ có một công tắc “Truy cập thông báo” cho mọi ứng dụng — Lời chỉ dùng quyền này để đọc tên bài, ca sĩ và trạng thái phát (media session) của app nhạc & trình duyệt, tuyệt đối không đọc nội dung thông báo, tin nhắn hay mạng xã hội.'
+      : (connected
+        ? 'Đang bật & đã kết nối. Lời đọc media session của app nhạc & trình duyệt (kể cả Spotify, YouTube, YouTube Music, Zing MP3, trình phát nhạc, Chrome, Cốc Cốc…) — không bao giờ đọc tin nhắn hay mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram…). Muốn tắt: Cài đặt điện thoại → Ứng dụng → Lời → Truy cập thông báo.'
+        : 'Quyền đã được cấp nhưng dịch vụ đọc nhạc chưa kết nối. Bấm “Mở cài đặt quyền”, tắt rồi bật lại “Lời” trong danh sách Truy cập thông báo (hoặc khởi động lại ứng dụng) để kết nối lại.');
     if (!els.androidSupportedApps) return;
     if (!els.androidSupportedApps.dataset.filled && window.LoiHooks && typeof window.LoiHooks.supportedApps === 'function') {
       let apps = [];
@@ -503,7 +506,7 @@
       if (music.length) parts.push(`App nhạc: ${music.slice(0, 14).join(', ')}${music.length > 14 ? '…' : ''}`);
       if (browsers.length) parts.push(`Trình duyệt: ${browsers.slice(0, 8).join(', ')}${browsers.length > 8 ? '…' : ''}`);
       if (parts.length) {
-        els.androidSupportedApps.textContent = `Được phép đọc media session trên máy này — ${parts.join(' · ')}.`;
+        els.androidSupportedApps.textContent = `App nhạc & trình duyệt đã thấy trên máy này — ${parts.join(' · ')}. Không bao giờ đọc: tin nhắn, mạng xã hội.`;
         els.androidSupportedApps.hidden = false;
       } else {
         els.androidSupportedApps.hidden = true;

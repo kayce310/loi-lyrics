@@ -128,8 +128,8 @@ class AndroidPackagingTests(unittest.TestCase):
         # notification content is never read...
         self.assertNotIn("onNotificationPosted", svc.replace("onNotificationPosted / onNotificationReminder", "").replace("onNotificationPosted / onRemoved", ""))
         self.assertNotIn("getActiveNotifications", svc.replace("getActiveNotifications()", ""))
-        # ...only media sessions of music apps + browsers, with social/messaging excluded
-        for needle in ("isSupportedPackage", "KNOWN_MUSIC", "KNOWN_SOCIAL", "KNOWN_BROWSERS", "CATEGORY_AUDIO",
+        # ...only media sessions (never notification content), with messaging / social apps excluded
+        for needle in ("isBlockedPackage", "KNOWN_MUSIC", "KNOWN_SOCIAL", "KNOWN_BROWSERS", "SOCIAL_PKG_RE",
                        "supportedAppsJson", "MediaMetadata", "addOnActiveSessionsChangedListener"):
             self.assertIn(needle, svc)
         for pkg in ("com.spotify.music", "com.google.android.apps.youtube.music", "com.google.android.youtube", "com.android.chrome"):
@@ -146,20 +146,30 @@ class AndroidPackagingTests(unittest.TestCase):
         self.assertIn('?v=', build)  # versioned style.css / app.js / android.js URLs
         self.assertIn("prepare_assets(args.version_code)", build)
 
-    def test_android_package_visibility_and_permission_truth(self):
+    def test_android_media_sessions_use_blocklist_and_resync(self):
+        # Reading every media session except messaging/social apps is what the
+        # working 1.6.0 build did; an allow-list broke detection on Android 11+.
         manifest = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn('android:name="com.spotify.music"', manifest)
         self.assertIn("android.intent.category.LAUNCHER", manifest)
         svc = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MediaSessionService.java").read_text(encoding="utf-8")
-        # known music packages / browsers are trusted without a PackageManager lookup
-        self.assertIn("if (KNOWN_MUSIC.contains(pkg)) return true;", svc)
-        self.assertIn("MUSIC_PKG_RE", svc)
-        self.assertIn("peekLabel", svc)
-        # permission state is reported from the system setting, not only from the binding state
+        self.assertIn("static boolean isBlockedPackage(Context ctx, String pkg)", svc)
+        self.assertIn("SOCIAL_PKG_RE", svc)
+        self.assertIn("KNOWN_SOCIAL", svc)
+        self.assertEqual(svc.count("if (isBlockedPackage(this, c.getPackageName())) continue;"), 2)  # attach + refresh
+        self.assertNotIn("isSupportedPackage(this, c.getPackageName())", svc)
+        # resync heartbeat + rebind on app start recover from dropped callbacks
+        self.assertIn("private final Runnable heartbeat", svc)
+        self.assertIn("controllersChanged", svc)
         self.assertIn('root.put("enabled", access);', svc)
         self.assertIn('root.put("connected", enabled && access);', svc)
-        self.assertIn("ACTION_MAIN", svc)
-        self.assertIn("CATEGORY_LAUNCHER", svc)
+        activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("NotificationListenerService.requestRebind", activity)
+        android_js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
+        self.assertIn("mediaConnected", android_js)
+        app_js = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("status.mediaConnected !== false", app_js)
+        self.assertIn("Chưa kết nối", app_js)
 
     def test_android_native_microphone_pipeline(self):
         activity = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
