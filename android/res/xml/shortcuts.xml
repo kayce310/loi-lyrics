@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="search"
+        android:shortcutLongLabel="@string/sc_search_long"
+        android:shortcutShortLabel="@string/sc_search_short">
+        <intent
+            android:action="app.loi.lyrics.ACTION_SEARCH"
+            android:targetClass="app.loi.lyrics.MainActivity"
+            android:targetPackage="app.loi.lyrics" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="focus"
+        android:shortcutLongLabel="@string/sc_focus_long"
+        android:shortcutShortLabel="@string/sc_focus_short">
+        <intent
+            android:action="app.loi.lyrics.ACTION_FOCUS"
+            android:targetClass="app.loi.lyrics.MainActivity"
+            android:targetPackage="app.loi.lyrics" />
+    </shortcut>
+</shortcuts>

@@ -16,3 +16,8 @@ loi.log
 venv/
 .idea/
 .vscode/
+
+# Android build output (the release keystore android/loi-release.keystore IS committed on purpose)
+android/.build/
+android/.gradle/
+*.iml

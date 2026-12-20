@@ -1,108 +1,198 @@
-# Lời — biết bài đang nghe, hiện lời ngay
-
 <p align="center">
-  <img src="docs/icon.png" width="96" alt="Lời icon">
+  <img src="docs/icon.png" width="104" height="104" alt="Logo Lời">
 </p>
 
-**Lời** là một ứng dụng Windows nhỏ gọn, mã nguồn mở: tự nhận bài bạn đang phát (trên máy này hoặc trên điện thoại / máy khác), tìm lời nhanh và hiển thị thật đẹp — có lời đồng bộ tô sáng từng câu theo nhạc.
+<h1 align="center">Lời</h1>
 
-Không tài khoản, không quảng cáo, không theo dõi. Chạy hoàn toàn trên máy bạn.
-
-![Giao diện Lời](docs/screenshot.png)
+<p align="center"><b>Biết bài đang nghe, hiện lời ngay.</b></p>
 
 <p align="center">
-  <img src="docs/settings.png" width="49%" alt="Cài đặt kết nối từng bước">
-  <img src="docs/custom.png" width="49%" alt="Thêm lời của bạn">
+  Ứng dụng mã nguồn mở cho Windows và Android: hiển thị lời bài hát đồng bộ, tô sáng từng câu cho mọi thứ bạn đang nghe —<br>
+  nhạc trên máy, nhạc trong quán cà phê, nhạc từ điện thoại hay phát ra loa.
 </p>
 
-Video dạng **playlist / tổng hợp** trên YouTube: app đọc tracklist có mốc thời gian trong mô tả video và hiện lời của đúng bài đang phát (tự chuyển khi sang bài kế tiếp).
+<p align="center">
+  <a href="https://github.com/kayce310/loi-lyrics/releases/latest"><img src="https://img.shields.io/github/v/release/kayce310/loi-lyrics?style=flat-square&label=release&color=7c5cff" alt="Bản phát hành mới nhất"></a>
+  <a href="https://github.com/kayce310/loi-lyrics/actions/workflows/build.yml"><img src="https://github.com/kayce310/loi-lyrics/actions/workflows/build.yml/badge.svg" alt="Trạng thái build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kayce310/loi-lyrics?style=flat-square&color=38bdf8" alt="Giấy phép MIT"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb?style=flat-square" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+">
+  <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
+</p>
 
-![Video playlist có phân đoạn](docs/playlist.png)
+<p align="center">
+  <b>Tiếng Việt</b> · <a href="README.en.md">English</a>
+</p>
+
+![Giao diện Lời trên Windows](docs/screenshot.png)
+
+**Lời** là ứng dụng nhỏ gọn, miễn phí và mã nguồn mở giúp bạn xem lời bài hát đồng bộ cho bất cứ thứ gì đang phát: YouTube hay Spotify trên máy, nhạc trong quán cà phê cần “nghe để đoán bài”, nhạc từ điện thoại, hoặc âm thanh phát ra từ loa ngoài. Không tài khoản, không quảng cáo, không theo dõi.
+
+## Mục lục
+
+- [Tính năng](#tính-năng)
+- [Ảnh chụp](#ảnh-chụp)
+- [Tải về](#tải-về)
+- [Cách hoạt động](#cách-hoạt-động)
+- [Cài đặt kết nối (không bắt buộc)](#cài-đặt-kết-nối-không-bắt-buộc)
+- [Phím tắt](#phím-tắt)
+- [Mẹo và xử lý sự cố](#mẹo-và-xử-lý-sự-cố)
+- [Quyền riêng tư](#quyền-riêng-tư)
+- [Dựng và kiểm thử](#dựng-và-kiểm-thử)
+- [Cấu trúc dự án](#cấu-trúc-dự-án)
+- [Android](#android)
+- [Đóng góp](#đóng-góp)
+- [Ghi công](#ghi-công)
+- [Giấy phép](#giấy-phép)
 
 ## Tính năng
 
-- **Tự nhận bài đang phát trên Windows** — Spotify, YouTube, Zing MP3, NhacCuaTui, Apple Music, VLC… bất kỳ app/trang nào có media session. Mỗi tab đang phát là một nguồn riêng (Edge (1), Edge (2)…).
-- **Nhiều nguồn cùng lúc** — ví dụ vừa mở YouTube trên trình duyệt vừa phát Spotify trên điện thoại/app: ô **Nguồn ưu tiên** liệt kê từng nguồn kèm trạng thái ▶/⏸; mục **Nguồn đang phát** cho bấm chọn nhanh. Nguồn ưu tiên đang phát thì được dùng; khi nó dừng (tạm dừng, đóng app), app **tự chuyển sang nguồn đang phát khác** và tự quay lại khi nguồn ưu tiên phát tiếp. Nguồn không lộ tên bài bị xếp sau các nguồn nhận diện được.
-- **Trang không gửi tên bài (như NhacCuaTui)** — một số web player chỉ đưa tiêu đề chung của trang cho Windows. App nhận ra điều đó, **không tra bừa** theo tiêu đề trang, mà báo "Không lấy được tên bài từ NhacCuaTui" kèm 3 lựa chọn: **Nghe trực tiếp từ máy** (thu 8 giây chính âm thanh đang phát trên máy này — không dùng micro), **Nghe bằng micro** (khi âm thanh phát từ điện thoại/loa ngoài) và **Tìm bài thủ công**.
-- **Nghe trực tiếp âm thanh máy (WASAPI loopback)** — dành cho nguồn cùng máy không lộ tên bài: app ghi trực tiếp luồng âm thanh hệ thống (loa/tai nghe đang phát) trong 8 giây, không cần bật to loa hay để micro gần loa; phát hiện im lặng để báo "không nghe thấy âm thanh nào đang phát" thay vì gửi đoạn rỗng. Micro (nút topbar / phím `M`) vẫn giữ riêng cho âm thanh từ **thiết bị khác**.
-- **Kho lời của bạn** — bài nào kho ngoài chưa có hoặc lời sai? Bấm **Thêm lời của bạn**, dán lời (văn bản thường hoặc LRC có mốc `[00:12.50]` để tô sáng đồng bộ). Lưu trên máy, tự ưu tiên trước mọi kho ngoài, sửa/xoá bất cứ lúc nào; lời đã thêm cho bản thu cũng tự áp dụng khi gặp lại bài đó từ nguồn khác.
-- **Nghe nhạc từ điện thoại / máy khác** — kết nối Spotify (qua Web API) hoặc Last.fm để lấy bài đang phát trên thiết bị khác.
-- **Nghe loa rồi đoán bài** — bật micro, để loa phát gần máy 8 giây, app nhận diện (AudD) rồi tự tải lời.
-- **Lời đồng bộ (synced lyrics)** tự cuộn và tô sáng đúng câu đang hát, lấy từ [LRCLIB](https://lrclib.net). Có thể bật thêm **NetEase Cloud Music** làm nguồn phụ (tuỳ chọn trong Cài đặt, mặc định tắt) cho những bài LRCLIB chưa có.
-- **Bản live / concert** — nhận biết video live; nếu LRCLIB có bản live đúng thời lượng thì dùng bản đó. Nếu chỉ có lời bản thu (bản live hay biến tấu, dài – ngắn hơn), app hiện lời **không tô sáng** kèm cảnh báo; khi bật đồng bộ, **bấm vào câu đang hát** để khớp lại nhịp bất cứ lúc nào.
-- **Video dạng playlist / tổng hợp trên YouTube** — video dài hàng chục phút không có lời riêng: app tìm đúng video đang phát (khớp tên + kênh + thời lượng), đọc **tracklist có mốc thời gian** trong phần mô tả, chọn bài ứng với vị trí đang phát và hiện lời bài đó (kèm thanh “📺 phân đoạn 2/23: Bài — Ca sĩ · 5:43–10:29”). Khi video sang bài kế tiếp — hoặc khi bạn tua lùi — app **tự chuyển lời** theo phân đoạn mới. Bài trong tracklist có dạng `Tên bài - Ca sĩ` (hoặc chỉ tên bài) đều được thử khớp; bài nào kho chưa có lời thì báo rõ bài đó và vẫn tự chuyển tiếp khi hết phân đoạn.
-- **Bấm vào lời để khớp nhịp (tap-to-sync)** — với mọi bài có lời đồng bộ (không chỉ bản live), thay vì chỉnh ±0.5 giây: bấm thẳng vào câu đang hát, lời được khớp lại từ câu đó ngay lập tức. Độ lệch được lưu riêng cho từng bài (và riêng từng bài trong video playlist); các nút `−0.5s` / `+0.5s` vẫn giữ để tinh chỉnh.
-- **Hiểu tiêu đề YouTube** đa ngôn ngữ: bỏ rác `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. ...`, tách `Ca sĩ - Bài hát`, `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`, kênh hãng đĩa…
-- **Tự xác nhận trước khi hiện lời** — chỉ hiện khi tên bài + nghệ sĩ khớp; nếu thiếu nghệ sĩ hoặc nghệ sĩ lệch thì bắt buộc tên bài gần như trùng khớp, có lời đồng bộ và thời lượng sát bản ghi. Không đủ bằng chứng thì báo "chưa tìm thấy lời" kèm nút **Thêm lời của bạn / Thử lại / Tìm bản khác / Tra trên Google**, thay vì hiện lời bài khác.
-- **Giao diện** tối, kính mờ, màu chuyển theo bài; lời đang hát nổi bật với vạch tím – xanh; ảnh bìa làm nền mờ; lịch sử gần đây có ảnh thu nhỏ; chế độ tập trung toàn màn hình; tôn trọng `prefers-reduced-motion`. **Logo mới** (nốt nhạc kép ngọc trai trên nền thuỷ tinh tối, viền tím – xanh) vẽ từ một file SVG duy nhất (`assets/logo.svg`) rồi kết xuất ra favicon, logo trong app, bìa thay thế và bộ biểu tượng cài đặt.
-- **Cài như ứng dụng (PWA) & sẵn sàng cho Android** — có `manifest.webmanifest`, service worker (network-first, không đụng `/api/*`), biểu tượng 192/512 + maskable + Apple, safe-area và bố cục điện thoại riêng: trên màn hình hẹp, thẻ bài đang phát gọn lại, **lời nằm ngay bên dưới**, các bảng Nguồn/Gần đây xuống dưới; thanh trên cùng chỉ còn logo + tên + 4 nút tròn. Chi tiết và lộ trình đóng gói APK: [`docs/ANDROID.md`](docs/ANDROID.md).
-- **Chỉnh độ lệch lời** ±0.5 giây, nhớ riêng cho từng bài; **tìm bài thủ công**; phím tắt `/`, `M`, `F`, `[`, `]`, `C`, `Esc`.
-- **Cài đặt ngay trong app** (bánh răng): kết nối Spotify / AudD / Last.fm theo từng bước, có nút sao chép Redirect URI; công tắc bật nguồn lời phụ NetEase. Cấu hình lưu trong `config.json` trên máy bạn; riêng bản `.exe` lưu ở `%APPDATA%\Loi\config.json`.
+### Nhận diện nguồn đang phát
 
-## Tải và chạy (Windows)
+- **Mọi media session trên Windows** — Spotify, YouTube, Zing MP3, NhacCuaTui, Apple Music, VLC… bất kỳ app hoặc trang nào có media session. Mỗi tab đang phát là một nguồn riêng (`Edge (1)`, `Edge (2)`…).
+- **Nhiều nguồn cùng lúc** — chọn *nguồn ưu tiên* trong danh sách; khi nguồn đó dừng (tạm dừng, đóng app), Lời tự chuyển sang nguồn đang phát khác và tự quay lại khi nguồn ưu tiên phát tiếp. Nguồn không lộ tên bài được xếp sau các nguồn nhận diện được.
+- **Trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook, Instagram…)** — nhiều web player và mạng xã hội không gửi tên bài cho Windows. Lời nhận ra tiêu đề trang, **không tra bừa** theo tiêu đề đó, mà gợi ý *Nghe trực tiếp từ máy* (đoán đúng bài đang phát), *Nghe bằng micro* hoặc *Tìm bài thủ công*.
+- **Điện thoại hoặc máy khác** — kết nối Spotify (Web API, PKCE) hoặc Last.fm để lấy bài đang phát từ thiết bị khác (bản Windows).
 
-### Cách 1: dùng bản dựng sẵn
+### Lời đồng bộ và độ chính xác
 
-1. Vào mục **Releases** của repo, tải `Loi.exe`.
-2. Nhấp đúp để chạy. App mở trong một cửa sổ riêng (dùng Edge/Chrome ở chế độ app), không cần cài đặt.
-3. Lần đầu chạy, Windows SmartScreen có thể hỏi vì file chưa ký số — bấm **More info → Run anyway**. (Bạn cũng có thể tự dựng từ mã nguồn bên dưới.)
+- **Lời đồng bộ từ [LRCLIB](https://lrclib.net)** — tự cuộn và tô sáng đúng câu đang hát; màu giao diện chuyển theo ảnh bìa.
+- **Tự xác nhận trước khi hiện lời** — chỉ hiển thị khi tên bài, nghệ sĩ và thời lượng khớp; thiếu căn cứ thì báo “chưa tìm thấy lời” kèm các lựa chọn thay thế (nghe trực tiếp để đoán lại bài, tự thêm lời, tìm bản khác…), thay vì hiện lời của bài khác.
+- **Hiểu tiêu đề YouTube đa ngôn ngữ** — bóc `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, tách `Ca sĩ - Bài hát` / `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`…
+- **Video playlist hoặc tổng hợp** — với video dài không có lời riêng, Lời tìm đúng video (tên + kênh + thời lượng), đọc tracklist có mốc thời gian trong phần mô tả, hiện lời của bài đang phát và tự chuyển khi video sang bài kế tiếp (kể cả khi tua lùi).
+- **Bản live và concert** — dùng bản live nếu LRCLIB có bản khớp thời lượng; nếu không, lời được hiện ở dạng văn bản kèm cảnh báo và có thể khớp nhịp lại từ câu đang hát.
+- **Tap-to-sync** — bấm thẳng vào câu đang hát để khớp lại lời từ câu đó; độ lệch được lưu riêng cho từng bài (và từng phân đoạn playlist). Nút `−0.5s` / `+0.5s` để tinh chỉnh.
+- **Nguồn lời phụ NetEase** (tuỳ chọn, mặc định tắt, bản Windows) — dùng khi LRCLIB chưa có lời.
+- **Tìm bài thủ công** và **sao chép lời**.
+
+### Kho lời của bạn
+
+- **Tự thêm lời cho bất kỳ bài nào** — văn bản thường hoặc LRC có mốc `[00:12.50]` để tô sáng đồng bộ. Lời của bạn được lưu trên máy, luôn ưu tiên hơn kho ngoài (kể cả với bài mở từ kết quả tìm kiếm), sửa hoặc xoá bất cứ lúc nào và tự áp dụng khi gặp lại bài đó từ nguồn khác.
+
+### Nghe và nhận diện bằng âm thanh (AudD)
+
+- **Nghe trực tiếp âm thanh máy** (Windows) — thu 8 giây âm thanh hệ thống đang phát (WASAPI loopback, không dùng micro) cho nguồn cùng máy ẩn tên bài; phát hiện im lặng để nhắc bạn thay vì gửi đoạn rỗng.
+- **Nghe bằng micro** — cho mọi âm thanh phát ra loa: trên điện thoại, đưa máy lại gần loa trong quán cà phê, quán ăn, buổi tiệc…; trước đây dành cho thiết bị khác ở bản Windows.
+
+### Ứng dụng Android thật (`Loi-android.apk`)
+
+- **Nghe & đoán bài quanh bạn** — bấm micro, ghi 8 giây, Lời đoán tên bài + ca sĩ rồi tự tìm lời đồng bộ.
+- **Tìm lời nhanh để hát theo** — gõ tên bài hoặc ca sĩ là có lời đồng bộ; lịch sử *Gần đây* mở lại nhanh; phím tắt ngoài màn hình chính **Tìm lời** và **Hát ngay**.
+- **Tự hiện lời khi phát nhạc trên điện thoại** — đọc bài đang phát của Spotify, YouTube Music, trình duyệt… sau khi bật quyền truy cập thông báo một lần; nhiều nguồn cùng lúc có ưu tiên và tự chuyển nguồn.
+- **Chế độ hát & livestream** — chế độ tập trung toàn màn hình (giữ màn hình luôn sáng) và **Nổi lời**: khung lời nổi trên ứng dụng khác, kéo được, tự chạy theo bài đang phát hoặc chuyển câu bằng tay — tiện cho livestream, quay video, hát karaoke.
+- **Kho lời của bạn**, **sao chép lời**, giao diện tối tối ưu một tay. Chi tiết: [`docs/ANDROID.md`](docs/ANDROID.md).
+
+### Giao diện và nền tảng
+
+- Giao diện tối, kính mờ, màu chuyển theo bài; lịch sử *Gần đây* có ảnh thu nhỏ; chế độ **tập trung** toàn màn hình; tôn trọng `prefers-reduced-motion`.
+- **Một file `Loi.exe`** cho Windows — không cần cài đặt hay Python; hoặc chạy trực tiếp từ mã nguồn.
+- **Cài như ứng dụng (PWA)** trên Edge/Chrome, kèm lối tắt “Tìm bài hát” và “Chế độ tập trung”.
+
+## Ảnh chụp
+
+| Video playlist / tổng hợp (Windows) | Điện thoại (Android) |
+| :---: | :---: |
+| ![Video playlist có phân đoạn](docs/playlist.png) | <img src="docs/mobile.png" width="250" alt="Giao diện Lời trên điện thoại"> |
+| Tự đọc tracklist trong mô tả video và chuyển lời theo từng phân đoạn | Lời nằm ngay dưới thẻ bài đang phát, nút “Nổi lời” cho livestream |
+
+| Cài đặt kết nối | Thêm lời của bạn |
+| :---: | :---: |
+| ![Cài đặt kết nối](docs/settings.png) | ![Thêm lời của bạn](docs/custom.png) |
+| Hướng dẫn từng bước ngay trong app | Dán lời thường hoặc LRC, luôn ưu tiên hơn kho ngoài |
+
+## Tải về
+
+### Windows — `Loi.exe`
+
+**[Tải `Loi.exe` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** từ trang Releases.
+
+1. Nhấp đúp để chạy — app mở trong cửa sổ riêng (Edge/Chrome ở chế độ app), không cần cài đặt.
+2. Yêu cầu Windows 10/11. Không cần cài Python khi dùng bản `.exe`.
+3. Lần đầu chạy, Windows SmartScreen có thể cảnh báo vì file chưa ký số — bấm **More info → Run anyway**.
 
 Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:startup`, rồi kéo lối tắt của `Loi.exe` vào thư mục vừa mở.
 
-Yêu cầu: Windows 10/11. Không cần cài Python khi dùng bản `.exe`.
+### Android — `Loi-android.apk`
 
-### Cách 2: chạy từ mã nguồn
+**[Tải `Loi-android.apk` mới nhất](https://github.com/kayce310/loi-lyrics/releases/latest)** (cùng trang Releases, khoảng 1 MB), yêu cầu Android 7.0 trở lên.
 
-Yêu cầu Python 3.9+ (không cần thư viện ngoài):
+1. Mở file `.apk` trên điện thoại; lần đầu Android sẽ hỏi cho phép **cài đặt từ nguồn không xác định** — bật cho trình quản lý tệp/trình duyệt đang mở file rồi bấm **Cài đặt**.
+2. Mở **Lời**. Muốn *Nghe & đoán bài*: vào **Cài đặt** (bánh răng) dán token AudD (lấy miễn phí, có bản dùng thử tại [dashboard.audd.io](https://dashboard.audd.io/)) rồi bấm **Lưu cài đặt**.
+3. Khi được hỏi, cấp quyền **Micro** (cho nút nghe & đoán bài), **Hiển thị trên ứng dụng khác** (cho nút *Nổi lời*) và **Truy cập thông báo** (cho *Tự nhận nhạc đang phát*). Không bật cũng dùng được tìm lời, kho lời của bạn và chế độ tập trung.
+
+### Chạy từ mã nguồn (Windows)
+
+Yêu cầu Python 3.9+ (chỉ dùng thư viện chuẩn, không cần cài thêm gói):
 
 ```bat
 python server.py
 ```
 
-hoặc nhấp đúp `start.bat` để tự mở cửa sổ app. Truy cập http://127.0.0.1:4783
+hoặc nhấp đúp `start.bat` để tự mở cửa sổ app. Sau đó truy cập <http://127.0.0.1:4783>.
 
-> Cổng mặc định là 4783. Nếu bận, app tự thử cổng kế tiếp. Đổi bằng biến môi trường `PORT`.
+Cổng mặc định là `4783`; nếu bận, app tự thử cổng kế tiếp. Đổi bằng biến môi trường `PORT`.
+
+### Cài như ứng dụng (PWA) trên máy tính
+
+Mở <http://127.0.0.1:4783>, bấm biểu tượng **Cài đặt ứng dụng / Install app** trên thanh địa chỉ (hoặc menu ⋯ → *Ứng dụng* → *Cài đặt trang này như ứng dụng*). Lời sẽ có biểu tượng riêng, cửa sổ riêng và lối tắt “Tìm bài hát” / “Chế độ tập trung”. Service worker chỉ cache vỏ giao diện theo kiểu **network-first**; mọi lời gọi `/api/*` đi thẳng, không bị cache.
+
+## Cách hoạt động
+
+1. **Phát hiện nguồn phát** — trên Windows, `scripts/now-playing.ps1` đọc mọi media session qua SMTC (nguồn khác đến từ Spotify/Last.fm); trên Android, `MediaSessionService` đọc media session của hệ thống. Nguồn ẩn tên bài hoặc âm thanh ngoài đời được xử lý bằng nhận diện AudD (loopback trên Windows, micro trên điện thoại).
+2. **Tra cứu lời** — làm sạch tiêu đề, tìm trên LRCLIB (và NetEase nếu bật ở bản Windows), ưu tiên tuyệt đối kho lời của bạn. Với video dài chưa có lời trên YouTube, app đọc tracklist trong mô tả công khai.
+3. **Tự xác nhận** — chấm điểm khớp theo tên bài, nghệ sĩ, thời lượng và lời đồng bộ; xử lý riêng bản live và phân đoạn playlist.
+4. **Hiển thị** — đồng bộ câu đang hát theo thời gian thực; độ lệch và thao tác tap-to-sync được lưu riêng cho từng bài.
+
+Bản Windows là một máy chủ HTTP nhỏ viết bằng Python (chỉ thư viện chuẩn) phục vụ giao diện HTML/CSS/JS thuần, đóng gói bằng PyInstaller thành một file `Loi.exe`. Bản Android là một `WebView` chứa đúng giao diện đó, `android/web/android.js` cài đặt lại các endpoint `/api/*` ngay trên máy (LRCLIB, AudD, kho lời cá nhân), còn `LoiBridge` + `MediaSessionService` cung cấp mạng, media session, micro, khung lời nổi — không cần máy chủ, không cần Gradle.
 
 ## Cài đặt kết nối (không bắt buộc)
 
-Bấm nút **bánh răng** ở góc trên bên phải để mở **Cài đặt kết nối**. Mỗi mục có hướng dẫn từng bước ngay trong hộp thoại:
+Trên **Windows**, mở **Cài đặt** (nút bánh răng) để nhập — mỗi mục có hướng dẫn từng bước ngay trong app. Trên **Android**, Cài đặt chỉ cần token AudD.
 
-- **Nghe nhạc từ điện thoại / máy khác (Spotify)** — làm 1 lần theo 3 bước: tạo app miễn phí trên [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) (chọn Web API), dán Redirect URI mà app hiển thị (có nút Sao chép), dán Client ID rồi bấm **Kết nối Spotify →** và bấm **Agree** trên trang Spotify. Không cần Client Secret (dùng PKCE).
-- **Nghe loa rồi đoán bài (AudD)** — mở [dashboard.audd.io](https://dashboard.audd.io/) lấy token (có bản dùng thử), dán vào rồi Lưu.
-- **Last.fm** — API key lấy từ [last.fm/api](https://www.last.fm/api/account/create) + username.
-- **Nguồn lời phụ NetEase** — bật công tắc trong Cài đặt nếu muốn app thử NetEase Cloud Music khi LRCLIB chưa có lời. Đây là API không chính thức của NetEase (có thể ngừng hoạt động hoặc vướng điều khoản), mặc định tắt; lời tìm được vẫn phải qua bước tự xác nhận.
+| Dịch vụ | Dùng để | Cần gì | Bản |
+| --- | --- | --- | --- |
+| **AudD** | Nhận diện âm thanh 8 giây (nghe trực tiếp từ máy hoặc qua micro) | API token tại [dashboard.audd.io](https://dashboard.audd.io/) (có bản dùng thử) | Windows, Android |
+| **Spotify Web API** | Lấy bài đang phát trên điện thoại hoặc máy khác | Client ID miễn phí tại [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) (chọn Web API); PKCE nên không cần Client Secret | Windows |
+| **Last.fm** | Thay thế Spotify nếu bạn scrobble từ điện thoại | API key tại [last.fm/api/account/create](https://www.last.fm/api/account/create) và username | Windows |
+| **NetEase Cloud Music** | Nguồn lời phụ khi LRCLIB chưa có lời (mặc định tắt) | Chỉ cần bật công tắc — API web không chính thức của NetEase nên có thể ngừng hoạt động | Windows |
 
-> Vì sao không chỉ cần đăng nhập Spotify trên web? Spotify không cho app khác đọc phiên đăng nhập trong trình duyệt — mỗi app phải có Client ID riêng. App đã rút gọn tối đa: chỉ dán 1 ô Client ID, mọi thứ còn lại tự làm.
+Vì sao Spotify cần Client ID riêng? Spotify không cho ứng dụng khác đọc phiên đăng nhập trong trình duyệt — mỗi app phải tự đăng ký. Lời đã rút gọn tối đa: dán Redirect URI app hiển thị (có nút Sao chép), dán Client ID, bấm **Kết nối Spotify →** rồi **Agree** trên trang Spotify.
 
-Vẫn có thể cấu hình bằng file: sao chép `config.example.json` thành `config.json`. Biến môi trường `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `AUDD_API_TOKEN`, `LASTFM_API_KEY`, `LASTFM_USERNAME` được ưu tiên hơn file.
+Cấu hình bản Windows lưu trong `config.json` (bản `.exe`: `%APPDATA%\Loi\config.json`); token AudD trên Android lưu trong bộ nhớ riêng của app trên điện thoại. Biến môi trường (Windows) được ưu tiên hơn file:
 
-## Cài như ứng dụng (PWA) trên máy tính & điện thoại
+| Biến | Tác dụng |
+| --- | --- |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` | Thông tin ứng dụng Spotify |
+| `LASTFM_API_KEY`, `LASTFM_USERNAME` | Tài khoản Last.fm |
+| `AUDD_API_TOKEN` | Token AudD |
+| `NETEASE_ENABLED=1` | Bật nguồn lời phụ NetEase |
+| `PORT`, `HOST` | Cổng (mặc định `4783`) và địa chỉ lắng nghe (mặc định `127.0.0.1`) |
+| `LOI_NO_OPEN=1`, `LOI_DEBUG=1`, `OPEN_BROWSER=1` | Không mở cửa sổ app, in log request, mở bằng trình duyệt mặc định |
 
-- **Trên máy tính (Edge/Chrome)**: mở http://127.0.0.1:4783 → biểu tượng **Cài đặt ứng dụng / Install app** trên thanh địa chỉ (hoặc menu ⋯ → *Ứng dụng* → *Cài đặt trang này như ứng dụng*). Lời sẽ có biểu tượng riêng, cửa sổ riêng, lối tắt “Tìm bài hát” / “Chế độ tập trung”.
-- **Trên Android**: xem hướng dẫn đóng gói APK và những phần cần làm thêm cho bản native trong [`docs/ANDROID.md`](docs/ANDROID.md). Bản web đã tối ưu cho màn hình điện thoại (390 / 360 px, xoay ngang, tai thỏ) — không tràn ngang, lời nằm ngay dưới thẻ bài đang phát, nút bấm ≥ 40 px.
-- Service worker chỉ cache vỏ giao diện (HTML/CSS/JS/icon) theo kiểu **network-first**: khi server máy tính đang chạy bạn luôn nhận bản mới nhất; cache chỉ dùng khi không kết nối được. Mọi lời gọi `/api/*`, `/auth/*` đi thẳng, không bị cache.
+<details>
+<summary>Mẫu <code>config.json</code> (<code>config.example.json</code>)</summary>
 
-## Nghe loa và đoán bài (micro) — âm thanh từ thiết bị khác
+```json
+{
+  "spotify": {
+    "clientId": "",
+    "clientSecret": "",
+    "redirectUri": ""
+  },
+  "lastfm": {
+    "apiKey": "",
+    "username": ""
+  },
+  "audd": {
+    "apiToken": ""
+  },
+  "netease": {
+    "enabled": false
+  }
+}
+```
 
-Dùng khi âm thanh phát từ **thiết bị khác** (điện thoại, loa ngoài, radio…) hoặc từ nguồn không có media session:
-
-1. Vào **Cài đặt** (bánh răng) → dán token AudD → Lưu.
-2. Bấm nút micro trên thanh trên cùng (hoặc phím `M`), cho phép quyền micro.
-3. Để loa phát gần micro trong 8 giây. Nếu nhận ra bài, lời sẽ tự hiện.
-4. Không có token vẫn bấm **Thử micro** trong hộp thoại để cấp quyền và kiểm tra micro.
-
-Quyền micro chỉ được trình duyệt hỏi một lần cho mỗi lần chạy app. Đoạn ghi âm 8 giây được gửi lên AudD để nhận diện và không được lưu lại trên máy bạn.
-
-> **Cùng một máy?** Không cần micro: với nguồn không lộ tên bài (ví dụ NhacCuaTui), bấm **Nghe trực tiếp từ máy** trong màn hình "Không lấy được tên bài…" — app thu thẳng âm thanh hệ thống đang phát (WASAPI loopback) trong 8 giây rồi nhận diện. Chi tiết bên dưới.
-
-## Nghe trực tiếp âm thanh máy (không dùng micro)
-
-Dành cho các trang/app **cùng máy** không gửi tên bài cho Windows:
-
-- Trong màn hình "Không lấy được tên bài từ …" bấm **Nghe trực tiếp từ máy**. App ghi 8 giây âm thanh đang phát ra loa/tai nghe (không cần micro, không cần loa to) vào một file WAV tạm, gửi AudD nhận diện rồi xoá file ngay.
-- Nếu máy đang im lặng, app báo "Không nghe thấy âm thanh nào đang phát trên máy…" để bạn thử lại.
-- Cần token AudD trong Cài đặt. Nhận ra bài nào, app mở bài đó kèm lời (nút **← Quay lại bài đang phát** để trở về nguồn ban đầu).
-- Chỉ chạy trên Windows (dùng WASAPI loopback), thực hiện cục bộ trên máy bạn.
+</details>
 
 ## Phím tắt
 
@@ -111,26 +201,39 @@ Dành cho các trang/app **cùng máy** không gửi tên bài cho Windows:
 | `/` hoặc `Ctrl+K` | Tìm bài hát |
 | `M` | Nghe và đoán bài bằng micro |
 | `F` | Bật/tắt chế độ tập trung |
-| `[` / `]` | Lời hiện sớm/muộn hơn 0.5 giây |
+| `[` / `]` | Lời hiện sớm/muộn hơn 0,5 giây |
 | `C` | Sao chép lời |
 | `Esc` | Đóng hộp thoại / thoát chế độ tập trung |
 
-## Mẹo
+Trên Android, nút **Back** của hệ thống đóng hộp thoại đang mở trước, sau đó mới đưa app về nền; nhấn giữ biểu tượng Lời ngoài màn hình chính để dùng phím tắt **Tìm lời** / **Hát ngay**.
 
-- Không thấy bài đang phát? Mở app nhạc và bấm phát — nhiều app chỉ đăng ký media session khi đang phát.
-- Lời bị lệch? Dùng `[` `]` để chỉnh; độ lệch được nhớ cho từng bài.
-- Không tìm thấy lời? Bài mới phát hành có thể chưa có trong LRCLIB. Thử **Thử lại** (bỏ qua cache), **Tìm bản khác** (gõ tên không dấu / tiếng Anh) hoặc **Tra trên Google**. App không tự lấy lời từ nguồn không kiểm chứng được, nên sẽ báo chưa tìm thấy thay vì đoán bừa.
-- Lời bị lệch nhịp? Bấm thẳng vào câu đang hát — lời khớp lại từ câu đó ngay (lưu riêng cho bài này). Cần tinh chỉnh nhỏ thì dùng `−0.5s` / `+0.5s` hoặc phím `[` `]`.
-- Video playlist/tổng hợp dài hàng chục phút? App tự đọc tracklist trong mô tả video và hiện lời bài đang phát; chưa thấy thanh “📺 phân đoạn…” nghĩa là video không có danh sách bài kèm mốc thời gian (hoặc YouTube không trả về được) — khi đó bạn vẫn có thể bấm **Thêm lời của bạn**. Khi video chuyển sang bài kế tiếp, lời và độ lệch được tính lại từ đầu bài mới (không dùng vị trí cũ của cả video).
-- Nguồn cùng máy không lộ tên bài (NhacCuaTui…): dùng **Nghe trực tiếp từ máy** (không cần micro). Nút/phím micro (`M`) để dành cho âm thanh phát từ thiết bị khác.
-- Bài chưa có lời hoặc lời sai? Bấm **Thêm lời của bạn** ở chân trang, dán lời (kèm mốc `[00:12.50]` nếu muốn đồng bộ). Lời của bạn được lưu trên máy và luôn được ưu tiên; bấm lại để sửa hoặc xoá.
-- NhacCuaTui (hoặc trang không lộ tên bài): app sẽ báo "Không lấy được tên bài từ NhacCuaTui". Bấm **Nghe & đoán bài** (cần token AudD trong Cài đặt) hoặc chọn nguồn khác trong ô **Nguồn ưu tiên**.
-- Nhiều tab cùng trình duyệt đang phát? Chúng xuất hiện riêng trong **Nguồn đang phát** (Edge (1), Edge (2)…); nguồn nào không lộ tên bài sẽ bị xếp sau các nguồn nhận diện được khi ở chế độ Tự động.
-- Đổi cổng thì nhớ cập nhật Redirect URI trong Spotify Dashboard cho khớp (Cài đặt luôn hiển thị đúng URI hiện tại để sao chép).
+## Mẹo và xử lý sự cố
 
-## Dựng bản `.exe`
+| Hiện tượng | Cách xử lý |
+| --- | --- |
+| Không thấy bài đang phát | Mở app nhạc và bấm phát — nhiều app chỉ đăng ký media session khi đang phát. Trên Android, bật **Tự nhận nhạc đang phát** (quyền truy cập thông báo). |
+| Nhạc trong video TikTok, Facebook, Instagram… không tìm ra lời | Các trang này thường chỉ gửi tiêu đề trang hoặc mô tả video cho hệ điều hành. Lời nhận ra điều đó và mời **Nghe trực tiếp từ máy** (Windows) / **Nghe bằng micro** (điện thoại) để đoán đúng bài đang phát; nếu màn hình “Chưa tìm thấy lời” hiện ra, nút nghe cũng nằm ngay đó. |
+| Lời bị lệch nhịp | Bấm thẳng vào câu đang hát để khớp lại từ câu đó; tinh chỉnh nhỏ bằng `−0.5s` / `+0.5s` hoặc `[` `]`. Độ lệch được nhớ riêng cho từng bài. |
+| Không tìm thấy lời | Bài mới phát hành có thể chưa có trên LRCLIB. Thử **Thử lại** (bỏ qua cache), **Tìm bản khác** (gõ tên không dấu hoặc tiếng Anh), **Tra trên Google**, hoặc tự thêm lời bằng **Thêm lời của bạn**. |
+| Video playlist không hiện thanh “phân đoạn” | Video không có danh sách bài kèm mốc thời gian trong mô tả (hoặc YouTube không trả về được). Bạn vẫn có thể dùng **Thêm lời của bạn**. |
+| Nghe bằng micro không nhận ra bài | Đưa máy/loa gần micro hơn, tăng âm lượng, tránh ồn; bấm **Thử lại**. Trên Android, kiểm tra quyền Micro trong Cài đặt điện thoại → Ứng dụng → Lời → Quyền. |
+| Nghe trực tiếp báo “không nghe thấy âm thanh nào” (Windows) | Kiểm tra loa/tai nghe đang bật và âm thanh đang phát to, rõ rồi bấm **Thử lại**. |
+| Không bấm được “Nổi lời” (Android) | Lần đầu bấm sẽ mở trang cài đặt của hệ thống: bật **Hiển thị trên ứng dụng khác** cho Lời rồi quay lại — khung lời sẽ tự hiện. |
+| Nhiều tab cùng trình duyệt đang phát (Windows) | Mỗi tab xuất hiện riêng trong **Nguồn đang phát** (`Edge (1)`, `Edge (2)`…); nguồn ẩn tên bài bị xếp sau khi ở chế độ Tự động. |
+| Đổi cổng (Windows) | Cập nhật Redirect URI trong Spotify Dashboard cho khớp — Cài đặt luôn hiển thị đúng URI hiện tại để sao chép. |
 
-Yêu cầu Python 3.9+, PyInstaller và Pillow (`pip install pyinstaller pillow`; Pillow chỉ dùng khi kết xuất lại biểu tượng từ `assets/logo.svg`, thiếu Pillow/Edge thì script giữ nguyên bộ icon đã commit):
+## Quyền riêng tư
+
+- **Cục bộ trước tiên** — bản Windows chỉ lắng nghe `127.0.0.1`; bản Android không có máy chủ nào. Không telemetry, không quảng cáo, không tài khoản.
+- **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai; đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó.
+- **Dữ liệu trên máy** — bản Windows: lời của bạn trong `data/custom-lyrics.json`, token trong `config.json`, cache lời trong `data/` (bản `.exe` lưu trong `%APPDATA%\Loi`). Bản Android: token, kho lời và lịch sử gần đây nằm trong bộ nhớ riêng của app trên điện thoại. Token không được gửi đi đâu ngoài chính dịch vụ tương ứng và không được nhúng vào APK.
+- **Âm thanh** — đoạn thu 8 giây chỉ gửi tới AudD để nhận diện và không được lưu lại; file WAV tạm của chế độ nghe trực tiếp trên Windows bị xoá ngay sau khi gửi.
+
+## Dựng và kiểm thử
+
+### Windows — `Loi.exe`
+
+Yêu cầu Python 3.9+, PyInstaller và Pillow (`pip install pyinstaller pillow` — Pillow chỉ dùng khi kết xuất lại biểu tượng từ `assets/logo.svg`; thiếu Pillow hoặc Edge/Chrome, script giữ nguyên bộ icon đã commit).
 
 ```bat
 build.bat
@@ -143,59 +246,87 @@ python tools\make_logo.py
 python -m PyInstaller --noconfirm --clean Loi.spec
 ```
 
-Muốn đổi logo? Sửa `assets/logo.svg` rồi chạy `python tools\make_logo.py` — script tự kết xuất lại `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png` và toàn bộ `public/icons/` (192/512, maskable, Apple, `logo.svg`).
+Kết quả là `dist\Loi.exe` — một file duy nhất, không cần Python khi chạy. Muốn đổi logo, sửa `assets/logo.svg` rồi chạy `python tools\make_logo.py`: script tự kết xuất lại `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, toàn bộ `public/icons/` (192/512, maskable, Apple, `logo.svg`) và mipmap Android (`android/res/mipmap-*/`).
 
-Kết quả: `dist\Loi.exe` (một file duy nhất, không cần Python khi chạy). Workflow GitHub Actions (`.github/workflows/build.yml`) tự dựng `.exe` và đính kèm vào Release khi bạn đẩy tag `v*`.
+### Android — `Loi-android.apk`
 
-Biến môi trường hữu ích khi dựng/chạy thử: `PORT` (cổng), `LOI_NO_OPEN=1` (không mở cửa sổ), `LOI_DEBUG=1` (in log request ra stderr).
+Không cần Gradle, Node hay Android Studio; cần **JDK 17+** và **Android SDK** với platform `android-35`, build-tools `35.0.0` (cài bằng `sdkmanager`):
 
-## Kiểm thử
+```bat
+python android\build_apk.py --sdk "%ANDROID_SDK_ROOT%" --jdk "%JAVA_HOME%"
+```
+
+Kết quả: `dist\Loi-android.apk` (~1 MB), được ký bằng `android/loi-release.keystore` (keystore công khai cố ý commit để bản cập nhật cài đè lên bản cũ). Phiên bản Android nằm trong `android/version.properties`. Chi tiết kiến trúc và giới hạn: [`docs/ANDROID.md`](docs/ANDROID.md).
+
+### Kiểm thử
 
 ```bat
 python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- `tests/test_matching.py`: kiểm thử offline (35 test) cho bộ phân tích tiêu đề YouTube, cơ chế tự xác nhận lời (theo nghệ sĩ / tên bài / thời lượng / lời đồng bộ), xử lý bản live, chọn nguồn ưu tiên khi nhiều nguồn cùng phát, nhận diện trang không lộ tên bài, kho lời cá nhân, làm sạch lời NetEase, đọc tracklist video playlist (nhiều định dạng mốc thời gian, tìm phân đoạn theo vị trí, xác nhận bài trong tracklist) và PKCE.
-- `tests/test_pwa.py`: 6 test cho lớp PWA / chuẩn bị Android — manifest hợp lệ và đủ icon, service worker cache đúng file vỏ và bỏ qua `/api/`, MIME tĩnh (`.js`, `.webmanifest`), thẻ meta trong `index.html`, đăng ký SW + nút nghe trực tiếp âm thanh máy, bố cục điện thoại (lời ngay dưới thẻ bài, không tràn ngang). Tổng cộng **41 test offline**.
-- `tests/qa_live.py` + `tests/corpus.json`: bộ QA thực tế gồm **90 ca** (84 bài hát thuộc 18 ngôn ngữ + 5 ca phải "không khớp" + 1 bài không có dữ liệu), với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**, tất cả bài tìm được đều có lời đồng bộ.
-
-## Quyền riêng tư
-
-- App chỉ lắng nghe `127.0.0.1`. Không có telemetry, không quảng cáo.
-- Khi tra lời, chỉ tên bài / ca sĩ / thời lượng được gửi tới LRCLIB; nếu bạn bật nguồn phụ NetEase thì các truy vấn tương tự cũng được gửi tới NetEase. Không gửi thông tin tài khoản.
-- Với video dài (từ 10 phút) chưa có lời, app có thể gửi tên video + kênh + thời lượng tới YouTube để tìm video và đọc mô tả công khai (tracklist). Không có dữ liệu nào khác được gửi đi.
-- Lời bạn tự thêm nằm trong `data/custom-lyrics.json` (bản `.exe`: `%APPDATA%\Loi\data\custom-lyrics.json`), không rời khỏi máy.
-- Token Spotify / AudD / Last.fm chỉ nằm trong `config.json` (hoặc `%APPDATA%\Loi\config.json` với bản `.exe`). Phần cài đặt chỉ mở được từ chính máy đang chạy app (không qua mạng LAN).
-- Khi dùng nghe loa đoán bài (micro) hoặc nghe trực tiếp âm thanh máy, đoạn ghi âm 8 giây được gửi tới AudD để nhận diện; app không lưu âm thanh (file WAV tạm của chế độ nghe trực tiếp bị xoá ngay sau khi gửi). Chế độ nghe trực tiếp chỉ chạy được từ chính máy đang chạy app.
+- **45 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
+- **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**.
+- **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: test, dựng `Loi.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: test, dựng `Loi-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 
 ## Cấu trúc dự án
 
+```text
+loi/
+├─ server.py                      máy chủ HTTP + API cho Windows (Python, chỉ thư viện chuẩn)
+├─ public/                        giao diện HTML/CSS/JS thuần (dùng chung Windows, PWA, Android)
+│  ├─ manifest.webmanifest, sw.js PWA: cài như ứng dụng, cache vỏ giao diện
+│  └─ icons/                      biểu tượng sinh từ assets/logo.svg
+├─ scripts/
+│  ├─ now-playing.ps1             đọc media session của Windows (SMTC)
+│  └─ record-loopback.ps1         thu trực tiếp âm thanh hệ thống (WASAPI loopback)
+├─ android/
+│  ├─ AndroidManifest.xml         app.loi.lyrics, Android 7.0+ (minSdk 24, targetSdk 35)
+│  ├─ build_apk.py                dựng APK không cần Gradle (aapt2, javac, d8, zipalign, apksigner)
+│  ├─ version.properties          versionName / versionCode / SDK
+│  ├─ loi-release.keystore        khoá ký công khai để cập nhật cài đè
+│  ├─ java/app/loi/lyrics/        MainActivity (WebView, quyền, khung lời nổi), LoiBridge, MediaSessionService
+│  ├─ web/android.js              backend trên máy: /api/now, /api/lyrics, /api/search, /api/custom, /api/recognize…
+│  └─ res/                        giao diện hệ thống, icon adaptive, phím tắt ngoài màn hình chính
+├─ assets/
+│  ├─ logo.svg                    nguồn duy nhất của logo
+│  └─ loi.ico, loi-256.png        biểu tượng app
+├─ tools/make_logo.py             kết xuất logo.svg → .ico, PNG, icon PWA, mipmap Android
+├─ packaging/version_info.txt     metadata file cho Loi.exe
+├─ docs/
+│  ├─ ANDROID.md                  app Android: tính năng, kiến trúc, cách dựng, giới hạn
+│  └─ *.png                       ảnh chụp cho README
+├─ tests/                         unit test + bộ QA đa ngôn ngữ
+├─ .github/workflows/build.yml    CI dựng Loi.exe + Loi-android.apk, gắn vào Release khi có tag v*
+├─ Loi.spec, build.bat, start.bat đóng gói và chạy nhanh
+├─ config.example.json            mẫu cấu hình
+├─ data/, config.json, loi.log    tự tạo khi chạy (không commit)
+└─ LICENSE                        MIT
 ```
-server.py               máy chủ web nhỏ + API (Python, không dependency)
-public/                 giao diện (HTML/CSS/JS thuần)
-public/manifest.webmanifest, public/sw.js   PWA: cài như app, cache vỏ giao diện
-public/icons/           bộ biểu tượng sinh từ assets/logo.svg (192/512, maskable, Apple, logo.svg)
-scripts/now-playing.ps1 đọc media session của Windows
-scripts/record-loopback.ps1 thu trực tiếp âm thanh hệ thống (WASAPI loopback)
-assets/logo.svg         nguồn duy nhất của logo (favicon, brand mark, bìa thay thế, icon .ico)
-assets/                 biểu tượng app (.ico, .png)
-tools/make_logo.py      kết xuất logo.svg → .ico, PNG, icon PWA (cần Edge/Chrome + Pillow)
-packaging/              metadata file cho Loi.exe
-docs/ANDROID.md         lộ trình đóng gói app Android + bảng map chức năng Windows → Android
-tests/                  unit test + bộ QA đa ngôn ngữ
-.github/workflows/      CI dựng .exe, gắn vào Release khi có tag v*
-Loi.spec, build.bat     đóng gói bằng PyInstaller
-data/                   cache lời, token Spotify (tự tạo, không commit)
-config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
-```
+
+## Android
+
+**Đã có APK dùng ngay** (`Loi-android.apk`, Android 7.0+, ~1 MB) trong Releases. Bản Android gồm: nghe & đoán bài quanh bạn bằng micro (AudD) → tên bài + lời đồng bộ; tìm lời nhanh để hát theo; tự hiện lời khi phát nhạc trên Spotify, YouTube Music, trình duyệt…; kho lời của bạn; **Nổi lời** — khung lời nổi cho livestream/quay video; phím tắt ngoài màn hình chính *Tìm lời* / *Hát ngay*.
+
+Chưa có trên Android: Spotify/Last.fm qua Web API, nguồn phụ NetEase, video playlist YouTube nhiều phân đoạn, nghe trực tiếp âm thanh hệ thống. Kiến trúc, quyền, cách dựng APK và ghi chú kiểm thử nằm trong [`docs/ANDROID.md`](docs/ANDROID.md).
+
+## Đóng góp
+
+Mọi đóng góp đều được hoan nghênh — báo lỗi, đề xuất tính năng hoặc gửi pull request.
+
+- **Báo lỗi / đề xuất** — mở [Issue](https://github.com/kayce310/loi-lyrics/issues) kèm phiên bản đang dùng, thiết bị/hệ điều hành, app hoặc trang đang phát và (trên Windows) log `loi.log` (`%APPDATA%\Loi\loi.log`).
+- **Pull request** — giữ `server.py` chỉ dùng thư viện chuẩn của Python, giao diện không thêm bước build, chạy lại toàn bộ test trước khi gửi; thay đổi giao diện nên kèm ảnh chụp trước/sau.
+- **Ngôn ngữ** — mã nguồn và giao diện dùng tiếng Việt; issue và pull request có thể viết bằng tiếng Việt hoặc tiếng Anh.
 
 ## Ghi công
 
-- Lời bài hát: [LRCLIB](https://lrclib.net); nguồn phụ tuỳ chọn: NetEase Cloud Music (API web không chính thức)
-- Tracklist video playlist: đọc trang YouTube công khai (không dùng API chính thức, không cần key) — có thể ngừng hoạt động nếu YouTube thay đổi hoặc chặn
-- Nhận diện âm thanh: [AudD](https://audd.io)
-- Dữ liệu nhạc: [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api)
+- [LRCLIB](https://lrclib.net) — nguồn lời đồng bộ
+- [AudD](https://audd.io) — nhận diện âm thanh
+- [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api) — dữ liệu bài đang phát
+- NetEase Cloud Music — nguồn lời phụ tuỳ chọn (API web không chính thức)
+- Tracklist video playlist được đọc từ trang YouTube công khai (không dùng API chính thức, không cần key) — có thể ngừng hoạt động nếu YouTube thay đổi hoặc chặn
+
+Lời bài hát thuộc về tác giả và đơn vị nắm bản quyền. Lời hiển thị lời từ LRCLIB hoặc từ kho lời do chính bạn thêm; Lời không liên kết với các dịch vụ nêu trên.
 
 ## Giấy phép
 
@@ -203,6 +334,4 @@ config.json             cấu hình nguồn nhạc (tuỳ chọn, không commit)
 
 ---
 
-## English summary
-
-**Lời** ("Lyrics" in Vietnamese) is a tiny open-source Windows app that shows synced lyrics for whatever you are listening to: music playing on your PC (every Windows media session — YouTube in a browser, Spotify app, VLC…), on your phone/another device (Spotify Web API or Last.fm), or even sound coming from a speaker (8-second microphone recognition via AudD). When several sources play at once you can pick a preferred source; if it stops, the app automatically falls back to whichever source is still playing. Web players that hide the song title from Windows (e.g. NhacCuaTui) are detected: they offer "listen directly to this PC" — an 8-second capture of the system audio output via WASAPI loopback, no microphone involved — while microphone recognition stays for audio coming from another device. You can add your own lyrics (plain text or LRC timestamps) for any track — stored locally and preferred over every online source — and optionally enable NetEase Cloud Music as a secondary lyrics source. Live recordings are detected: a matching live LRCLIB entry is used when available, otherwise lyrics are shown unsynced with tap-to-realign. For long YouTube playlist/compilation videos the app finds the video (title + channel + duration), reads the timestamped tracklist in its description, shows the lyrics of the song playing at the current position and switches automatically when the video moves to the next song (or when you seek back). With any synced lyrics, tapping the line being sung re-aligns the lyrics from that line instantly (saved per track and per playlist segment) — not just ±0.5s nudges. A strict auto-confirmation (title + artist + duration + synced lyrics) decides whether lyrics are shown at all. Written in pure Python standard library + vanilla HTML/CSS/JS with a polished dark glass UI, ships as a single `Loi.exe` built with PyInstaller. See `tests/qa_live.py` for the 90-case, 18-language live QA corpus. License: MIT.
+<sub>English documentation: [README.en.md](README.en.md)</sub>

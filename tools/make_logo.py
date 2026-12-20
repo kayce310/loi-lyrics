@@ -29,6 +29,7 @@ SVG = ROOT / "assets" / "logo.svg"
 ASSETS = ROOT / "assets"
 DOCS = ROOT / "docs"
 ICONS = ROOT / "public" / "icons"
+ANDROID_RES = ROOT / "android" / "res"
 
 
 def find_browser():
@@ -126,6 +127,16 @@ def main():
         full_bleed(base, 512, crop_ratio=0.80).save(ICONS / "icon-maskable-512.png")
         full_bleed(base, 192, crop_ratio=0.80).save(ICONS / "icon-maskable-192.png")
         full_bleed(base, 180, crop_ratio=0.84).save(ICONS / "apple-touch-icon.png")
+
+        # Android launcher icons: legacy PNGs + adaptive-icon foreground layers
+        # (108 dp canvas, the note stays inside the 72 dp safe zone).
+        for density, scale in {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}.items():
+            folder = ANDROID_RES / f"mipmap-{density}"
+            folder.mkdir(parents=True, exist_ok=True)
+            legacy = int(round(48 * scale))
+            base.resize((legacy, legacy), Image.LANCZOS).save(folder / "ic_launcher.png")
+            fg = int(round(108 * scale))
+            full_bleed(base, fg, crop_ratio=0.80).save(folder / "ic_launcher_fg.png")
     except Exception as exc:  # headless browser hiccup: keep the committed icons
         if all(p.exists() for p in outputs):
             print(f"make_logo: không kết xuất được ({exc}) — giữ nguyên bộ icon đã commit.")

@@ -107,6 +107,7 @@
           <span id="offsetLabel" class="chip-label" title="Độ lệch lời — hoặc bấm trực tiếp vào câu đang hát để khớp lại từ câu đó">0.0s</span>
           <button id="offsetUp" class="chip-btn" title="Lời hiện muộn hơn 0.5s (phím ])">+0.5s</button>
           <button id="copyBtn" class="chip-btn" title="Sao chép lời (phím C)">Sao chép</button>
+          <button id="overlayBtn" class="chip-btn chip-overlay" type="button" title="Nổi lời trên màn hình khác — quay video, livestream, hát karaoke…" hidden>Nổi lời</button>
         </div>
       </div>
       <div class="live-notice" id="liveNotice" hidden>
@@ -146,7 +147,7 @@
       </div>
 
       <form id="settingsForm" class="settings-body" autocomplete="off">
-        <section class="settings-section">
+        <section class="settings-section" data-platform="desktop">
           <div class="settings-sec-head">
             <span class="settings-icon">📱</span>
             <div>
@@ -212,7 +213,7 @@
           </ol>
         </section>
 
-        <section class="settings-section">
+        <section class="settings-section" data-platform="desktop">
           <div class="settings-sec-head">
             <span class="settings-icon">🎧</span>
             <div>
@@ -238,7 +239,7 @@
           </ol>
         </section>
 
-        <section class="settings-section">
+        <section class="settings-section" data-platform="desktop">
           <div class="settings-sec-head">
             <span class="settings-icon">🎵</span>
             <div>

@@ -1,87 +1,48 @@
-# Chuẩn bị cho app Android
+# Lời cho Android
 
-Tài liệu này ghi lại: (1) những gì **đã làm sẵn trong repo** để giao diện Lời sẵn sàng thành app di động, (2) vì sao chưa thể chỉ “đóng gói” bản Windows thành APK, và (3) lộ trình + lệnh cụ thể để dựng app Android thật bằng Capacitor.
+Lời có **app Android thật** (`Loi-android.apk`, Android 7.0+), đóng gói cùng Release với `Loi.exe` — không cần Gradle, không cần máy tính chạy kèm.
 
-> Trạng thái: máy hiện tại **chưa cài Node.js và Android SDK** nên chưa có project Gradle/APK trong repo. Phần web (PWA + giao diện điện thoại) đã xong và được kiểm thử; phần native là kế hoạch kỹ thuật bên dưới.
+- **Tải:** [`Loi-android.apk`](https://github.com/kayce310/loi-lyrics/releases/latest) ở mục Releases (file `.apk`), mở trên điện thoại và cho phép “Cài đặt từ nguồn không xác định” khi được hỏi.
+- **Dùng ngay:** mở app → bấm **Nghe & đoán bài** (lần đầu cần dán token AudD miễn phí vào Cài đặt — [dashboard.audd.io](https://dashboard.audd.io/)), hoặc **Tìm bài hát** để tra lời và hát theo; bật **Tự nhận nhạc đang phát** (quyền truy cập thông báo) để Lời tự hiện lời khi bạn phát nhạc trên Spotify, YouTube Music…; bấm **Nổi lời** để đưa lời thành khung nổi trên màn hình khác (livestream, quay video).
 
-## 1. Đã có sẵn trong repo
+## 1. App Android hiện có gì
 
-| Hạng mục | Tệp | Ghi chú |
-| --- | --- | --- |
-| Logo & bộ biểu tượng | `assets/logo.svg` → `tools/make_logo.py` → `public/icons/` | `icon-192.png`, `icon-512.png` (any), `icon-maskable-192.png`, `icon-maskable-512.png` (maskable, an toàn trong vùng tròn của Android), `apple-touch-icon.png`, `logo.svg`. Chạy `python tools\make_logo.py` sau khi sửa logo. |
-| Web App Manifest | `public/manifest.webmanifest` | `display: standalone`, `start_url: /`, `theme_color/background_color: #070810`, đủ icon `any` + `maskable`, 2 lối tắt: **Tìm bài hát** (`/?action=search`) và **Chế độ tập trung** (`/?action=focus`). |
-| Service worker | `public/sw.js` | Network-first cho vỏ giao diện; **không đụng** `/api/*`, `/auth/*`. Chỉ dùng cache khi server không phản hồi. Đổi `CACHE_VERSION` khi sửa vỏ. |
-| Meta cho điện thoại | `public/index.html` | `viewport-fit=cover`, `theme-color`, `color-scheme`, `apple-mobile-web-app-*`, `manifest`, favicon SVG/PNG, `apple-touch-icon`. |
-| MIME chuẩn | `server.py` (`STATIC_MIME`) | `.js` → `text/javascript` (bắt buộc để service worker đăng ký được), `.webmanifest` → `application/manifest+json`. |
-| Giao diện điện thoại | `public/style.css` | ≤ 980 px: một cột, **lời nằm ngay dưới thẻ bài đang phát** (`.side { display: contents }` + `order`), các bảng Nguồn/Gần đây xuống dưới; `minmax(0, 1fr)` để không tràn ngang. ≤ 560 px: thanh trên chỉ còn logo + “Lời” + 4 nút tròn 40 px (ô chọn nguồn ưu tiên ẩn — bấm trực tiếp vào nguồn trong bảng “Nguồn đang phát”), vùng an toàn tai thỏ/thanh cử chỉ (`env(safe-area-inset-*)`), chặn kéo-làm-mới, chống zoom khi chạm nút. |
-| Test hồi quy | `tests/test_pwa.py` | 6 test: manifest + icon tồn tại, danh sách cache của SW, MIME, meta trong `index.html`, đăng ký SW + nghe trực tiếp âm thanh máy, bố cục điện thoại. |
+| Tính năng | Cách hoạt động trên điện thoại |
+| --- | --- |
+| **Nghe & đoán bài quanh bạn** (quán cà phê, loa ngoài…) | Micro → ghi 8 giây → AudD → tên bài + ca sĩ → tự tra lời đồng bộ LRCLIB, ưu tiên “Kho của bạn”. Cần token AudD (nhập 1 lần trong Cài đặt). |
+| **Tìm lời nhanh để hát theo** | Ô tìm kiếm → LRCLIB → lời đồng bộ tự cuộn & tô sáng; lịch sử *Gần đây* để mở lại nhanh; phím tắt ngoài màn hình chính: **Tìm lời**, **Hát ngay** (nhấn giữ icon app). |
+| **Tự hiện lời khi phát nhạc trên điện thoại** | Đọc media session của Android (Spotify, YouTube Music, trình duyệt…) sau khi bật **quyền truy cập thông báo** một lần; nhiều nguồn cùng lúc → ưu tiên/tự chuyển như bản Windows. |
+| **Kho lời của bạn** | Thêm/sửa/xoá lời (văn bản hoặc LRC) cho bất kỳ bài nào; lưu trên điện thoại, luôn ưu tiên hơn LRCLIB — kể cả với bài mở từ kết quả tìm kiếm. |
+| **Chế độ hát & livestream** | **Chế độ tập trung**: lời toàn màn hình, giữ màn hình luôn sáng. **Nổi lời**: khung lời nổi trên ứng dụng khác (camera, app livestream…), kéo được, tự chạy theo bài đang phát hoặc chuyển câu bằng tay (‹ Trước / Tiếp ›). Cần cấp quyền “Hiển thị trên ứng dụng khác”. |
+| **Sao chép lời** | Nút *Sao chép* chép toàn bộ lời vào bộ nhớ tạm của điện thoại. |
+| **Giao diện** | Tối, kính mờ, tối ưu một tay: lời nằm ngay dưới thẻ bài đang phát, nút bấm ≥ 40 px; **Tự xác nhận lời** (tên + nghệ sĩ + thời lượng) giữ nguyên như bản Windows để không hiện lời sai bài. |
 
-Đã kiểm thử bằng Edge giả lập thiết bị (CDP, mobile + touch): **390×844**, **360×740**, xoay ngang **844×380** — không tràn ngang (`scrollWidth == innerWidth`), lời hiện ngay trong màn hình đầu tiên cùng thẻ bài, hộp Cài đặt cuộn được, trạng thái “Không lấy được tên bài từ NhacCuaTui” vừa khung. Không có test nào chạy trên APK thật (chưa có APK).
+## 2. Cách hoạt động (không cần máy chủ)
 
-## 2. Vì sao chưa thể chỉ đóng gói web thành APK
+- **Vỏ app**: một `MainActivity` (Java) chứa `WebView` nạp giao diện `public/` đã đóng gói trong APK qua origin ảo `https://appassets.local` (thay `server.py`). Nhờ origin HTTPS, `getUserMedia` (micro), `localStorage`… hoạt động bình thường.
+- **Cầu nối**: `LoiBridge` (`window.LoiAndroid`) cung cấp HTTP bất đồng bộ không vướng CORS (`LoiAndroid.http`), media session hiện tại (`getNowPlaying`), clipboard, giữ màn hình sáng, mở cài đặt quyền truy cập thông báo, điều khiển khung nổi và mở liên kết ngoài.
+- **Backend trên máy**: `android/web/android.js` được chèn vào `index.html` của bản APK (bản web/Windows không bị ảnh hưởng). Nó chặn `fetch('/api/*')` và cài đặt lại đúng các endpoint quen thuộc: `/api/status`, `/api/config`, `/api/now`, `/api/lyrics`, `/api/search`, `/api/custom`, `/api/custom/delete`, `/api/recognize`, `/api/recognize/system`. Phần tra lời + tự xác nhận là bản port gọn của `server.py` sang JavaScript, gọi thẳng LRCLIB và AudD; cấu hình + kho lời cá nhân lưu trong `localStorage` của WebView.
+- **Media session**: `MediaSessionService` (NotificationListenerService) đọc `MediaMetadata`/`PlaybackState` của các app đang phát, trả JSON (kèm ảnh bìa thu nhỏ) cho `/api/now`.
+- **Khung nổi “Nổi lời”**: `WindowManager` overlay (`TYPE_APPLICATION_OVERLAY`) vẽ bằng Java, không cần mạng; JS đẩy danh sách câu + câu đang hát, người dùng có thể chuyển thủ công (chế độ Thủ công) hoặc để tự chạy (Tự động).
+- **Quyền**: `INTERNET`, `RECORD_AUDIO` (chỉ hỏi khi bấm micro), `SYSTEM_ALERT_WINDOW` (chỉ hỏi khi bấm *Nổi lời*), quyền truy cập thông báo (chỉ hỏi khi bật *Tự nhận nhạc đang phát*). Không có analytics, không tài khoản, không quảng cáo.
 
-Giao diện `public/` là HTML/CSS/JS thuần nên chạy tốt trong WebView. Nhưng mọi dữ liệu hiện do `server.py` (Python, chỉ Windows) cung cấp:
+## 3. Dựng APK từ mã nguồn
 
-| Chức năng | Hiện tại (Windows) | Trên Android cần |
-| --- | --- | --- |
-| Bài đang phát trên máy | `scripts/now-playing.ps1` đọc Windows SMTC (mọi media session) | `NotificationListenerService` + `MediaSessionManager.getActiveSessions()` (quyền **Notification access**). Trả cùng cấu trúc JSON `sessions[]` như `now-playing.ps1` để giao diện không phải đổi. |
-| Nghe âm thanh máy cho trang ẩn tên bài | `scripts/record-loopback.ps1` (WASAPI loopback) | `AudioPlaybackCapture` (Android 10+, cần `MediaProjection` + foreground service). Lưu ý: chỉ bắt được app **cho phép** ghi âm thanh; app DRM/Spotify có thể chặn → phải có thông báo và fallback sang micro. |
-| Nghe bằng micro (thiết bị khác) | `getUserMedia` trong WebView + `POST /api/recognize` | `RECORD_AUDIO` + `getUserMedia` (WebView) hoặc plugin micro; upload WAV thẳng tới AudD. |
-| Tìm & xác nhận lời | `server.py`: LRCLIB, `verify_match` (nghệ sĩ/tên/thời lượng/đồng bộ), live, playlist YouTube (`yt_search_video`, `parse_chapter_segments`…), NetEase, kho lời cá nhân | **Phần lớn công việc**: hoặc gọi LRCLIB trực tiếp từ app (kiểm tra CORS; không thì dùng HTTP native) và **port bộ logic xác nhận** sang Kotlin/TypeScript, hoặc giữ `server.py` trên PC và cho app nói chuyện qua LAN (mở `0.0.0.0` + mã ghép đôi, chỉ khi ở cùng Wi-Fi). |
-| Kho lời của bạn | `data/custom-lyrics.json` | `@capacitor/preferences` (hoặc SQLite/Room). |
-| Token Spotify/AudD/Last.fm | `config.json` / `%APPDATA%\Loi\config.json` | `EncryptedSharedPreferences`; **không nhúng token AudD vào APK phát hành công khai** — giữ cách “người dùng tự dán token” như bản Windows hoặc dựng proxy. |
-| Kết nối Spotify | PKCE, redirect `http://127.0.0.1:4783/auth/spotify/callback` | Custom Tabs + deep link `app.loi.lyrics://callback` (thêm Redirect URI mới trong Spotify Dashboard). |
+Không cần Gradle/Node/Android Studio; chỉ cần **JDK 17+** và **Android SDK** (platform `android-35` + build-tools `35.0.0`, cài bằng `sdkmanager`):
 
-## 3. Hai cách đóng gói
+```bat
+python android\build_apk.py --sdk "%ANDROID_SDK_ROOT%" --jdk "%JAVA_HOME%"
+```
 
-- **A. PWA → TWA (Bubblewrap / PWABuilder)**: nhanh, nhưng cần một origin HTTPS và backend chạy ở đâu đó. Ở giai đoạn này PWA đã dùng được để **cài trên máy tính** (Edge/Chrome → *Cài đặt trang này như ứng dụng*) và để kiểm thử giao diện điện thoại; đóng TWA chỉ hợp lý sau khi có máy chủ công khai.
-- **B. Capacitor (khuyến nghị cho app thật)**: nhúng thẳng `public/` vào APK, viết plugin Kotlin cho media session + âm thanh hệ thống, không cần máy chủ.
+Kết quả: `dist\Loi-android.apk` (~1 MB). Script tự động: chép `public/` + chèn `android/web/android.js` vào `index.html`, biên dịch tài nguyên bằng `aapt2`, `javac` → `d8` → đóng gói → `zipalign` → ký bằng `apksigner` (`android/loi-release.keystore`, mật khẩu `loi-lyrics` — **keystore công khai cố ý được commit** để bản cập nhật cài đè lên bản cũ; không dùng cho mục đích bảo mật). Phiên bản Android nằm trong `android/version.properties` (`versionName`, `versionCode`, `minSdk`, `targetSdk`).
 
-## 4. Lộ trình Capacitor (làm trên máy có Node + Android Studio)
+- **CI**: workflow `.github/workflows/build.yml` có thêm job `build-android` (Ubuntu, Temurin 17, Android SDK) dựng APK ở mọi lần đẩy và đính kèm `Loi-android.apk` vào GitHub Release khi đẩy tag `v*`.
+- **Icon**: sinh từ cùng `assets/logo.svg` bằng `python tools\make_logo.py` (mipmap legacy + adaptive icon foreground 108 dp).
+- **Muốn đổi sang hướng Capacitor/Gradle?** Không cần thiết cho phạm vi hiện tại; nếu sau này thêm plugin native phức tạp, có thể chuyển `android/web/android.js` sang cầu nối plugin — giao diện `public/` giữ nguyên.
 
-### Chuẩn bị một lần
+## 4. Kiểm thử & giới hạn
 
-1. Cài **Node.js LTS**, **Android Studio** (kèm Android SDK, JDK).
-2. Trong thư mục repo:
-   ```bat
-   npm init -y
-   npm i @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/preferences @capacitor/status-bar
-   npx cap init "Lời" app.loi.lyrics --web-dir=public
-   npx cap add android
-   npx cap sync android
-   npx cap open android
-   ```
-3. `capacitor.config.json` nên đặt `appId: "app.loi.lyrics"`, `appName: "Lời"`, `webDir: "public"`, `backgroundColor: "#070810"`, `android.allowMixedContent: false`.
-4. Icon/splash Android: xuất `assets/logo.svg` ra PNG 1024 px (hoặc dùng `public/icons/icon-maskable-512.png`) rồi `npx @capacitor/assets generate --android`.
-5. Tạo keystore để ký bản phát hành (giữ file + mật khẩu cẩn thận, không commit):
-   ```bat
-   keytool -genkeypair -v -keystore loi-release.keystore -alias loi -keyalg RSA -keysize 2048 -validity 10000
-   ```
-
-### Giai đoạn 1 — “Lời trên điện thoại” dùng được ngay (nên làm trước)
-
-- Thêm lớp cầu nối nhỏ trong `public/app.js`: `window.LoiNative` (nếu có) thay cho `fetch('/api/...')`; khi chạy trên web giữ nguyên như hiện tại.
-- Plugin Kotlin `LoiMediaSession` (NotificationListenerService) trả JSON giống `/api/now` → app tự nhận bài từ Spotify, YouTube Music, NhacCuaTui, Zing MP3, VLC… mà không cần máy tính.
-- Tìm lời: gọi LRCLIB từ app + port `verify_match` / làm sạch tiêu đề sang TypeScript (có thể đối chiếu 41 test trong `tests/`). Kho lời cá nhân chuyển sang `@capacitor/preferences`; token lưu bằng `EncryptedSharedPreferences`.
-- Micro: xin `RECORD_AUDIO`, dùng `getUserMedia` trong WebView hoặc plugin ghi WAV 8 giây → gửi AudD (người dùng tự nhập token trong Cài đặt).
-- Kết quả: APK nội bộ cài được, có lời đồng bộ, giao diện đúng như bản mobile đã QA.
-
-### Giai đoạn 2 — Ngang bản Windows
-
-- `LoiSystemAudio` bằng `MediaProjection` + `AudioPlaybackCapture` cho nút **Nghe trực tiếp từ máy** (thay `record-loopback.ps1`), kèm foreground service và thông báo trạng thái.
-- Spotify OAuth qua Custom Tabs + deep link; Last.fm; bật/tắt NetEase.
-- Video playlist YouTube (đọc tracklist trong mô tả) — có thể gọi API công khai từ app.
-- Nút chia sẻ lời (`@capacitor/share`), thông báo/lock screen hiện lời đang hát (tuỳ chọn).
-
-### Giai đoạn 3 — Phát hành
-
-- Ký bản release (AAB), kiểm thử trên máy thật với từng app nhạc (Spotify, YouTube Music, NhacCuaTui, Zing MP3, VLC), rà soát quyền riêng tư (không gửi dữ liệu ngoài LRCLIB/AudD/Spotify khi người dùng bật).
-- Google Play Console (phí một lần) hoặc phân phối APK qua GitHub Releases cạnh `Loi.exe`.
-
-## 5. Lưu ý kỹ thuật & pháp lý
-
-- `MediaSessionManager.getActiveSessions()` yêu cầu quyền **Notification access** do người dùng bật thủ công; hướng dẫn trong màn hình chào lần đầu.
-- `AudioPlaybackCapture` chỉ hoạt động với app nguồn cho phép capture (mặc định bật cho app target Android 10+, nhưng app phát nhạc có DRM thường tắt). Khi bị chặn, báo rõ và gợi ý dùng micro.
-- Không nhúng token AudD của nhà phát triển vào APK công khai; giữ mô hình “tự nhập token”.
-- NetEase là API không chính thức — giữ mặc định tắt như bản Windows.
-- Logo/icon Android sinh từ cùng `assets/logo.svg` để đồng bộ với bản Windows và web.
+- **Đã kiểm thử**: 45 unit test offline + bộ live QA 90/90 trên bản Windows; APK được kiểm tra bằng `apksigner verify` + `aapt2 dump badging` (gói `app.loi.lyrics`, phiên bản, quyền, icon, `resources.arsc` không nén). Phần web + backend Android (`android.js`) được chạy end-to-end trong Edge giả lập điện thoại 390×844 với cầu nối native giả: trạng thái chờ, cài đặt & lưu token, tìm lời thật qua LRCLIB, kho lời cá nhân (thêm/xoá), media session tự động + chuyển nguồn khi nguồn ưu tiên dừng, luồng micro 8 giây → AudD (giả lập) → lời, nút Nổi lời, giữ màn hình sáng, sao chép, nút Back.
+- **Chưa kiểm thử trên máy Android thật trong quá trình dựng** (môi trường build không có thiết bị/emulator): lớp Java (chọn tệp trong APK, xin quyền micro, đọc media session, vẽ khung nổi) đã biên dịch và rà soát nhưng bạn là người chạy thử đầu tiên. Nếu gặp lỗi, gửi mô tả thao tác + dòng thời gian để mình sửa nhanh.
+- **Chưa có trên bản Android**: Spotify/Last.fm qua Web API, nguồn phụ NetEase, video playlist YouTube nhiều phân đoạn, nghe trực tiếp âm thanh hệ thống (loopback) — điện thoại dùng micro để nghe nhạc phát ra loa.
+- **Pháp lý & riêng tư**: không nhúng token AudD vào APK; token do bạn tự dán và chỉ lưu trên máy. Khi nhận diện, đoạn ghi 8 giây được gửi tới AudD; khi tra lời, tên bài/ca sĩ/thời lượng được gửi tới LRCLIB. Không có dữ liệu nào gửi tới máy chủ của Lời (không tồn tại máy chủ nào).

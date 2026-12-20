@@ -84,5 +84,42 @@ class PwaTests(unittest.TestCase):
         self.assertRegex(body, r"\.panel \{ order: 3")
 
 
+class AndroidPackagingTests(unittest.TestCase):
+    def test_android_project_files_present(self):
+        manifest = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        for needle in ('package="app.loi.lyrics"', "android.service.notification.NotificationListenerService",
+                       "RECORD_AUDIO", "SYSTEM_ALERT_WINDOW", "android.app.shortcuts", "@mipmap/ic_launcher",
+                       "android:usesCleartextTraffic=\"false\""):
+            self.assertIn(needle, manifest)
+        for rel in ("android/build_apk.py", "android/web/android.js", "android/loi-release.keystore",
+                    "android/version.properties", "android/java/app/loi/lyrics/MainActivity.java",
+                    "android/java/app/loi/lyrics/LoiBridge.java", "android/java/app/loi/lyrics/MediaSessionService.java",
+                    "android/res/mipmap-xxxhdpi/ic_launcher.png", "android/res/mipmap-xxxhdpi/ic_launcher_fg.png",
+                    "android/res/mipmap-anydpi-v26/ic_launcher.xml", "android/res/xml/shortcuts.xml"):
+            self.assertTrue((ROOT / rel).is_file(), f"missing {rel}")
+
+    def test_android_backend_matches_web_contract(self):
+        js = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")
+        for needle in ("/api/status", "/api/config", "/api/now", "/api/lyrics", "/api/search", "/api/custom",
+                       "/api/custom/delete", "/api/recognize", "https://lrclib.net/api/search", "https://api.audd.io/",
+                       "overlayShow", "getNowPlaying", "window.__loiNative", "serviceWorker"):
+            self.assertIn(needle, js)
+        props = dict(line.split("=", 1) for line in (ROOT / "android" / "version.properties").read_text(encoding="utf-8").splitlines() if "=" in line)
+        self.assertGreaterEqual(int(props["minSdk"]), 24)
+        self.assertGreaterEqual(int(props["versionCode"]), 10000)
+        self.assertEqual(int(props["versionCode"]) // 10000, int(props["versionName"].split(".")[0]))
+
+    def test_android_styles_hide_desktop_only_settings(self):
+        css = (PUBLIC / "style.css").read_text(encoding="utf-8")
+        self.assertIn('body.platform-android .settings-section[data-platform="desktop"]', css)
+        html = (PUBLIC / "index.html").read_text(encoding="utf-8")
+        self.assertGreaterEqual(html.count('data-platform="desktop"'), 3)
+        self.assertIn('id="overlayBtn"', html)
+        js = (PUBLIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("/api/recognize/system", js)
+        self.assertIn("overlayPayload", js)
+        self.assertIn("maybeRefreshIdle", js)
+
+
 if __name__ == "__main__":
     unittest.main()

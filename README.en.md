@@ -1,0 +1,310 @@
+<p align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="Lời logo">
+</p>
+
+<h1 align="center">Lời</h1>
+
+<p align="center"><b>Know what's playing. See the lyrics right away.</b></p>
+
+<p align="center">
+  An open-source Windows and Android app that shows synced, line-by-line highlighted lyrics for everything you listen to —<br>
+  music on your PC, a song playing in a café, music from your phone, or sound coming out of a speaker.
+</p>
+
+<p align="center">
+  <a href="https://github.com/kayce310/loi-lyrics/releases/latest"><img src="https://img.shields.io/github/v/release/kayce310/loi-lyrics?style=flat-square&label=release&color=7c5cff" alt="Latest release"></a>
+  <a href="https://github.com/kayce310/loi-lyrics/actions/workflows/build.yml"><img src="https://github.com/kayce310/loi-lyrics/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kayce310/loi-lyrics?style=flat-square&color=38bdf8" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb?style=flat-square" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+">
+  <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
+</p>
+
+<p align="center">
+  <a href="README.md">Tiếng Việt</a> · <b>English</b>
+</p>
+
+![Lời on Windows](docs/screenshot.png)
+
+**Lời** ("Lyrics" in Vietnamese) is a small, free and open-source app that shows synced lyrics for whatever is playing: YouTube or Spotify on your computer, a song in a café that you want to identify by listening, music from your phone, or audio coming from an external speaker. No account, no ads, no tracking.
+
+## Contents
+
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Download](#download)
+- [How it works](#how-it-works)
+- [Optional setup](#optional-setup)
+- [Shortcuts](#shortcuts)
+- [Tips and troubleshooting](#tips-and-troubleshooting)
+- [Privacy](#privacy)
+- [Build and test](#build-and-test)
+- [Project structure](#project-structure)
+- [Android](#android)
+- [Contributing](#contributing)
+- [Credits](#credits)
+- [License](#license)
+
+## Features
+
+### Detecting what is playing
+
+- **Every Windows media session** — Spotify, YouTube, Zing MP3, NhacCuaTui, Apple Music, VLC… any app or web player that exposes a media session. Each playing tab is its own source (`Edge (1)`, `Edge (2)`…).
+- **Multiple sources at once** — pick a *preferred source*; when it stops (paused, app closed), Lời falls back to another playing source and returns automatically when the preferred one resumes. Sources without a real title are ranked after identifiable ones.
+- **Pages that only expose a generic title (NhacCuaTui, TikTok, Facebook, Instagram…)** — many web players and social networks do not give Windows a song title. Lời recognises the page title, never guesses lyrics from it, and offers *Listen directly to this PC* (identifies the actual audio), *Listen with the microphone* or *Search manually*.
+- **Phone or another device** — connect Spotify (Web API, PKCE) or Last.fm to use what is playing on another device (Windows build).
+
+### Synced lyrics and accuracy
+
+- **Synced lyrics from [LRCLIB](https://lrclib.net)** — auto-scroll with the line being sung highlighted; the UI palette follows the album art.
+- **Automatic confirmation before showing lyrics** — lyrics are shown only when title, artist and duration agree; when evidence is weak, Lời says "no lyrics found" and offers alternatives (re-listen to identify the song, add your own lyrics, search another version…) instead of showing another song's lyrics.
+- **Multilingual YouTube title parsing** — strips `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, splits `Artist - Song` / `Song | Artist`, K-pop/J-pop/C-pop quote styles, `VEVO` and `- Topic` channels…
+- **YouTube playlist / compilation videos** — for long videos without lyrics of their own, Lời finds the video (title + channel + duration), reads the timestamped tracklist in its description, shows the song at the current position and switches automatically when the video moves on (also when seeking back).
+- **Live recordings and concerts** — a matching live LRCLIB entry is used when available; otherwise lyrics are shown as plain text with a notice and can be re-aligned from the line being sung.
+- **Tap-to-sync** — tap any line being sung to re-align lyrics from that line; offsets are stored per track (and per playlist segment). `−0.5s` / `+0.5s` buttons remain for fine tuning.
+- **Optional NetEase Cloud Music fallback** (off by default, Windows) — used only when LRCLIB has no lyrics.
+- **Manual song search** and **copy lyrics**.
+
+### Your own lyrics library
+
+- **Add your own lyrics to any track** — plain text or LRC with `[00:12.50]` timestamps for synced highlighting. Stored locally, always preferred over online sources (including for songs opened from search results), editable or removable at any time, and applied again whenever the song comes from another source.
+
+### Audio recognition (AudD)
+
+- **Listen directly to this PC** (Windows) — captures 8 seconds of the system audio output (WASAPI loopback, no microphone) for same-device players that hide the song title; detects silence and tells you instead of uploading an empty clip.
+- **Listen with the microphone** — for any audio playing out loud: on Android, hold the phone near the speaker in a café, restaurant or party; on Windows, for audio from another device.
+
+### A real Android app (`Loi-android.apk`)
+
+- **Identify songs around you** — tap the microphone, record 8 seconds, Lời identifies title + artist and fetches synced lyrics.
+- **Quick lyrics lookup for singing along** — type a song or artist and get synced lyrics; *Recent* history for quick access; launcher shortcuts **Find lyrics** and **Sing now**.
+- **Automatic lyrics for phone playback** — reads active media sessions (Spotify, YouTube Music, browsers…) after granting notification access once; multiple sources get preference and automatic fallback.
+- **Singing & livestream mode** — full-screen focus mode (screen kept awake) and **Float lyrics**: a draggable lyric overlay on top of other apps that follows playback or steps manually — handy for livestreams, recording videos and karaoke.
+- **Your own lyrics**, **copy lyrics**, a dark one-handed UI. Details: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
+
+### Interface and platforms
+
+- Dark glass UI, colours derived from album art; *Recent* history with thumbnails; full-screen **focus mode**; respects `prefers-reduced-motion`.
+- **One `Loi.exe`** for Windows — no installation or Python required; or run it from source.
+- **Installable as an app (PWA)** in Edge/Chrome with "Find lyrics" and "Focus mode" shortcuts.
+
+## Screenshots
+
+| YouTube playlist / compilation (Windows) | Phone (Android) |
+| :---: | :---: |
+| ![Playlist video with segments](docs/playlist.png) | <img src="docs/mobile.png" width="250" alt="Lời on a phone"> |
+| Reads the timestamped tracklist and switches lyrics per segment | Lyrics right under the now-playing card, plus "Float lyrics" for livestreams |
+
+| Connection settings | Add your own lyrics |
+| :---: | :---: |
+| ![Connection settings](docs/settings.png) | ![Add your own lyrics](docs/custom.png) |
+| Step-by-step guidance inside the app | Paste plain text or LRC; always preferred over online sources |
+
+## Download
+
+### Windows — `Loi.exe`
+
+**[Download the latest `Loi.exe`](https://github.com/kayce310/loi-lyrics/releases/latest)** from the Releases page.
+
+1. Double-click to run — the app opens in its own window (Edge/Chrome in app mode); nothing to install.
+2. Requires Windows 10/11. Python is not needed for the `.exe`.
+3. On first launch Windows SmartScreen may warn because the file is not code-signed — click **More info → Run anyway**.
+
+To start Lời with Windows: press `Win + R`, type `shell:startup`, and drop a shortcut to `Loi.exe` into that folder.
+
+### Android — `Loi-android.apk`
+
+**[Download the latest `Loi-android.apk`](https://github.com/kayce310/loi-lyrics/releases/latest)** (same Releases page, about 1 MB); requires Android 7.0 or newer.
+
+1. Open the `.apk` on your phone; the first time, Android asks to allow **installing from unknown sources** — allow it for the file manager/browser you opened the file with, then tap **Install**.
+2. Open **Lời**. To use *Identify songs*: open **Settings** (gear) and paste an AudD token (free trial available at [dashboard.audd.io](https://dashboard.audd.io/)), then tap **Save**.
+3. Grant **Microphone** (identify songs), **Display over other apps** (for *Float lyrics*) and **Notification access** (for *Automatic lyrics from phone playback*) when asked. The app is still useful without them: search, your own lyrics and focus mode all work.
+
+### Run from source (Windows)
+
+Requires Python 3.9+ (standard library only, no extra packages):
+
+```bat
+python server.py
+```
+
+or double-click `start.bat`. Then open <http://127.0.0.1:4783>. The default port is `4783`; if it is busy the app tries the next one. Override it with the `PORT` environment variable.
+
+### Install as a desktop app (PWA)
+
+Open <http://127.0.0.1:4783> and click **Install app** in the address bar (or menu ⋯ → *Apps* → *Install this site as an app*). Lời gets its own icon, window and "Find lyrics" / "Focus mode" shortcuts. The service worker caches only the app shell using a network-first strategy; `/api/*` calls are never cached.
+
+## How it works
+
+1. **Detect the source** — on Windows, `scripts/now-playing.ps1` reads every media session through SMTC (other sources come from Spotify/Last.fm); on Android, `MediaSessionService` reads the system's media sessions. Hidden-title sources and real-world audio are handled by AudD recognition (loopback on Windows, microphone on the phone).
+2. **Look up lyrics** — clean the title, search LRCLIB (and NetEase when enabled on Windows), always preferring your own lyrics library. For long YouTube videos without lyrics, the timestamped tracklist in the public description is used.
+3. **Auto-confirm** — score title, artist, duration and synced lyrics; handle live recordings and playlist segments separately.
+4. **Display** — highlight the current line in real time; offsets and tap-to-sync adjustments are stored per track.
+
+The Windows build is a small Python HTTP server (standard library only) serving a plain HTML/CSS/JS interface, packaged by PyInstaller into a single `Loi.exe`. The Android build is a `WebView` bundling the same interface: `android/web/android.js` reimplements the `/api/*` endpoints on-device (LRCLIB, AudD, own lyrics), while `LoiBridge` and `MediaSessionService` provide networking, media sessions, microphone, clipboard and the floating lyric overlay — no server and no Gradle required.
+
+## Optional setup
+
+On **Windows**, open **Settings** (gear) — every section includes step-by-step instructions. On **Android**, Settings only needs an AudD token.
+
+| Service | Used for | What you need | Build |
+| --- | --- | --- | --- |
+| **AudD** | 8-second audio recognition (system audio loopback or microphone) | API token from [dashboard.audd.io](https://dashboard.audd.io/) (trial available) | Windows, Android |
+| **Spotify Web API** | What is playing on your phone or another device | Free Client ID from [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) (choose Web API); PKCE, no Client Secret needed | Windows |
+| **Last.fm** | Alternative to Spotify if you scrobble from your phone | API key from [last.fm/api/account/create](https://www.last.fm/api/account/create) and your username | Windows |
+| **NetEase Cloud Music** | Secondary lyrics source when LRCLIB has nothing (off by default) | Just flip the switch — unofficial web API, may change or stop working | Windows |
+
+Why does Spotify need a Client ID? Spotify does not let other apps read the browser session — every app registers its own. Lời keeps this minimal: paste the Redirect URI shown by the app (copy button provided), paste the Client ID, click **Connect Spotify →** and **Agree** on Spotify's page.
+
+Windows configuration lives in `config.json` (`%APPDATA%\Loi\config.json` for the `.exe`); the Android AudD token is stored in the app's private storage on the phone. Environment variables (Windows) take precedence over the file:
+
+| Variable | Purpose |
+| --- | --- |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI` | Spotify application credentials |
+| `LASTFM_API_KEY`, `LASTFM_USERNAME` | Last.fm account |
+| `AUDD_API_TOKEN` | AudD token |
+| `NETEASE_ENABLED=1` | Enable the NetEase lyrics fallback |
+| `PORT`, `HOST` | Port (default `4783`) and bind address (default `127.0.0.1`) |
+| `LOI_NO_OPEN=1`, `LOI_DEBUG=1`, `OPEN_BROWSER=1` | Do not open the app window, log requests, open in the default browser |
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `/` or `Ctrl+K` | Find a song |
+| `M` | Identify audio with the microphone |
+| `F` | Toggle focus mode |
+| `[` / `]` | Show lyrics 0.5 s earlier / later |
+| `C` | Copy lyrics |
+| `Esc` | Close dialogs / leave focus mode |
+
+On Android, the system **Back** button closes an open dialog first and then sends the app to the background; long-press the Lời icon on the home screen for the **Find lyrics** / **Sing now** shortcuts.
+
+## Tips and troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| Nothing playing is detected | Start playback in your music app — many apps register a media session only while playing. On Android, enable **Automatic lyrics from phone playback** (notification access). |
+| Music in TikTok, Facebook or Instagram videos finds no lyrics | These sites usually expose only the page title or video caption to the OS. Lời detects that and offers **Listen directly to this PC** (Windows) / **Listen with the microphone** (phone) to identify the actual song; the listen button is also on the "No lyrics found" screen. |
+| Lyrics are out of sync | Tap the line being sung to re-align from there; fine-tune with `−0.5s` / `+0.5s` or `[` `]`. Offsets are remembered per track. |
+| No lyrics found | New releases may not be in LRCLIB yet. Try **Retry** (skip cache), **Search another version** (try an unaccented or English title), **Search on Google**, or add your own with **Add your own lyrics**. |
+| No playlist "segment" bar | The video description has no timestamped tracklist (or YouTube did not return it). You can still use **Add your own lyrics**. |
+| Microphone recognition fails | Move the phone/speaker closer, raise the volume, avoid noise and tap **Retry**. On Android, check Microphone permission in Phone settings → Apps → Lời → Permissions. |
+| "No audio is playing on this PC" (Windows) | Check the speakers/headphones are on and playback is audible, then tap **Retry**. |
+| "Float lyrics" does nothing (Android) | The first tap opens the system setting: allow **Display over other apps** for Lời and come back — the overlay appears automatically. |
+| Several browser tabs are playing (Windows) | Each tab appears separately under **Playing sources** (`Edge (1)`, `Edge (2)`…); sources with hidden titles are ranked last in automatic mode. |
+| Changing the port (Windows) | Update the Redirect URI in the Spotify Dashboard — Settings always shows the current URI with a copy button. |
+
+## Privacy
+
+- **Local first** — the Windows build only listens on `127.0.0.1`; the Android build has no server at all. No telemetry, no ads, no accounts.
+- **Network requests only when needed** — title, artist and duration to LRCLIB (and NetEase if enabled on Windows); video title, channel and duration to YouTube for videos of 10+ minutes without lyrics to read the public description; the 8-second audio clip to AudD when you ask for recognition; data to Spotify/Last.fm when you connect them.
+- **Data on your device** — Windows: your lyrics in `data/custom-lyrics.json`, tokens in `config.json`, lyrics cache in `data/` (`%APPDATA%\Loi` for the `.exe`). Android: token, lyrics library and recent history live in the app's private storage. Tokens are never sent anywhere except the service they belong to and are never embedded in the APK.
+- **Audio** — the 8-second clip is sent to AudD for recognition only and is not stored; the temporary WAV of direct system listening on Windows is deleted right after upload.
+
+## Build and test
+
+### Windows — `Loi.exe`
+
+Requires Python 3.9+, PyInstaller and Pillow (`pip install pyinstaller pillow` — Pillow is only used to re-render icons from `assets/logo.svg`; without Pillow or Edge/Chrome the script keeps the committed icons).
+
+```bat
+build.bat
+```
+
+or manually:
+
+```bat
+python tools\make_logo.py
+python -m PyInstaller --noconfirm --clean Loi.spec
+```
+
+The result is `dist\Loi.exe`, a single file that does not need Python. To change the logo, edit `assets/logo.svg` and run `python tools\make_logo.py` — it regenerates `assets/loi.ico`, `assets/loi-256.png`, `docs/icon.png`, all of `public/icons/` (192/512, maskable, Apple, `logo.svg`) and the Android mipmaps (`android/res/mipmap-*/`).
+
+### Android — `Loi-android.apk`
+
+No Gradle, Node or Android Studio needed; requires **JDK 17+** and the **Android SDK** with platform `android-35` and build-tools `35.0.0` (installable via `sdkmanager`):
+
+```bat
+python android\build_apk.py --sdk "%ANDROID_SDK_ROOT%" --jdk "%JAVA_HOME%"
+```
+
+The result is `dist\Loi-android.apk` (~1 MB), signed with `android/loi-release.keystore` (a public keystore committed on purpose so updates install over older versions). The Android version lives in `android/version.properties`. Architecture and limitations: [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
+
+### Tests
+
+```bat
+python -m unittest discover -s tests -p "test_*.py"
+python tests\qa_live.py
+```
+
+- **45 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
+- **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**.
+- **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: tests, `Loi.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: tests, `Loi-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
+
+## Project structure
+
+```text
+loi/
+├─ server.py                      HTTP server + API for Windows (Python, standard library only)
+├─ public/                        plain HTML/CSS/JS interface (shared by Windows, PWA, Android)
+│  ├─ manifest.webmanifest, sw.js PWA: installable app shell, network-first cache
+│  └─ icons/                      icons rendered from assets/logo.svg
+├─ scripts/
+│  ├─ now-playing.ps1             reads Windows media sessions (SMTC)
+│  └─ record-loopback.ps1         captures system audio output (WASAPI loopback)
+├─ android/
+│  ├─ AndroidManifest.xml         app.loi.lyrics, Android 7.0+ (minSdk 24, targetSdk 35)
+│  ├─ build_apk.py                Gradle-free APK build (aapt2, javac, d8, zipalign, apksigner)
+│  ├─ version.properties          versionName / versionCode / SDK levels
+│  ├─ loi-release.keystore        public signing key so updates install in place
+│  ├─ java/app/loi/lyrics/        MainActivity (WebView, permissions, floating overlay), LoiBridge, MediaSessionService
+│  ├─ web/android.js              on-device backend: /api/now, /api/lyrics, /api/search, /api/custom, /api/recognize…
+│  └─ res/                        system theme, adaptive icons, launcher shortcuts
+├─ assets/
+│  ├─ logo.svg                    single source of truth for the logo
+│  └─ loi.ico, loi-256.png        app icons
+├─ tools/make_logo.py             renders logo.svg → .ico, PNGs, PWA icons, Android mipmaps
+├─ packaging/version_info.txt     Windows file metadata for Loi.exe
+├─ docs/
+│  ├─ ANDROID.md                  Android app: features, architecture, build, limitations (Vietnamese)
+│  └─ *.png                       README screenshots
+├─ tests/                         unit tests + multilingual live QA corpus
+├─ .github/workflows/build.yml    CI: Loi.exe + Loi-android.apk, attached to Releases on v* tags
+├─ Loi.spec, build.bat, start.bat packaging and quick start
+├─ config.example.json            sample configuration
+├─ data/, config.json, loi.log    created at runtime (not committed)
+└─ LICENSE                        MIT
+```
+
+## Android
+
+**A ready-to-use APK is available** (`Loi-android.apk`, Android 7.0+, ~1 MB) on the Releases page. It includes: microphone song identification (AudD) → title + synced lyrics; quick lyrics search for singing along; automatic lyrics for Spotify, YouTube Music and browser playback; your own lyrics library; **Float lyrics** — a draggable lyric overlay for livestreams and videos; launcher shortcuts *Find lyrics* / *Sing now*.
+
+Not on Android yet: Spotify/Last.fm via Web API, NetEase fallback, multi-segment YouTube playlist videos, direct system-audio capture. Architecture, permissions, build steps and testing notes are in [`docs/ANDROID.md`](docs/ANDROID.md) (Vietnamese).
+
+## Contributing
+
+Contributions are welcome — bug reports, feature ideas and pull requests alike.
+
+- **Bugs / ideas** — open an [Issue](https://github.com/kayce310/loi-lyrics/issues) with the version, device/OS, the app or page that was playing and (on Windows) `loi.log` (`%APPDATA%\Loi\loi.log`).
+- **Pull requests** — keep `server.py` on the Python standard library, keep the interface free of build steps, run the test suite before submitting; UI changes should include before/after screenshots.
+- **Language** — the source code and UI are in Vietnamese; issues and pull requests are welcome in Vietnamese or English.
+
+## Credits
+
+- [LRCLIB](https://lrclib.net) — synced lyrics
+- [AudD](https://audd.io) — audio recognition
+- [Spotify Web API](https://developer.spotify.com/documentation/web-api), [Last.fm API](https://www.last.fm/api) — now-playing data
+- NetEase Cloud Music — optional secondary lyrics source (unofficial web API)
+- Playlist tracklists are read from public YouTube pages (no official API, no key) and may stop working if YouTube changes or blocks them
+
+Lyrics belong to their respective authors and rights holders. Lời displays lyrics from LRCLIB or from the library you add yourself; Lời is not affiliated with any of the services above.
+
+## License
+
+[MIT](LICENSE) — free to use, modify and share.
+
+---
+
+<sub>Tài liệu tiếng Việt: [README.md](README.md)</sub>

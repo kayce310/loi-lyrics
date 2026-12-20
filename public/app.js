@@ -75,6 +75,7 @@
     offsetUp: $('offsetUp'),
     offsetLabel: $('offsetLabel'),
     copyBtn: $('copyBtn'),
+    overlayBtn: $('overlayBtn'),
     lyrics: $('lyrics'),
     liveNotice: $('liveNotice'),
     liveNoticeText: $('liveNoticeText'),
@@ -125,6 +126,39 @@
     deleteArmed: false,   // two-step confirm for deleting own lyrics
     deleteTimer: null,
   };
+
+  // Android app (WebView + native bridge): the native layer exposes
+  // window.LoiAndroid / window.LoiHooks / window.LoiOverlay, and /api/status
+  // reports platform: "android". On desktop these stay undefined/false.
+  const isAndroid = () => !!(state.status && state.status.platform === 'android');
+
+  function overlayPayload() {
+    if (!state.lyrics || !state.lyrics.found || state.lyrics.instrumental) return { lines: [], index: -1, key: '' };
+    let lines = [];
+    if (state.lines.length) lines = state.lines.map((el) => el.textContent || '');
+    else if (state.lyrics.plain) lines = String(state.lyrics.plain).split(/\r?\n/);
+    else if (state.lyrics.synced) lines = stripLrc(state.lyrics.synced).split(/\r?\n/);
+    lines = lines.map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return { lines: [], index: -1, key: '' };
+    const key = `${state.lyricsKey || ''}|${lines.length}|${lines[0] || ''}|${lines[lines.length - 1] || ''}`;
+    return { lines, index: state.activeIndex, key };
+  }
+
+  function updateOverlayButton() {
+    const btn = els.overlayBtn;
+    if (!btn) return;
+    const ov = window.LoiOverlay;
+    const ready = !!(ov && ov.available && overlayPayload().lines.length);
+    btn.hidden = !ready;
+    if (ready) btn.textContent = ov.visible ? 'Đang nổi ✓' : 'Nổi lời';
+  }
+
+  function syncOverlay() {
+    try {
+      if (window.LoiOverlay) window.LoiOverlay.sync(overlayPayload());
+    } catch { /* overlay is optional */ }
+    updateOverlayButton();
+  }
 
   /* ------------------------------------------------------------- helpers */
 
@@ -207,12 +241,29 @@
 
   /* --------------------------------------------------------------- status */
 
+  // The idle screen is painted before /api/status arrives; when the platform
+  // (or notification-access state) becomes known, redraw it so Android gets
+  // its own copy and the "Nghe & đoán bài" button.
+  function maybeRefreshIdle(prev) {
+    const cur = state.status;
+    if (!cur || state.track || state.pinned || !state.idleRendered) return;
+    const platformChanged = cur.platform !== (prev && prev.platform);
+    const accessChanged = !!cur.notificationAccess !== !!(prev && prev.notificationAccess);
+    if (platformChanged || accessChanged) {
+      resetView();
+      renderIdle();
+    }
+  }
+
   async function loadStatus() {
     try {
+      const prev = state.status || {};
       const res = await fetch('/api/status', { cache: 'no-store' });
       state.status = await res.json();
+      document.body.classList.toggle('platform-android', state.status.platform === 'android');
       renderSourceHints();
       syncSourceOptions();
+      maybeRefreshIdle(prev);
     } catch { /* server hiccup - keep going */ }
   }
 
@@ -353,6 +404,34 @@
   function renderSourceHints() {
     const s = state.status;
     if (!s) return;
+    if (s.platform === 'android') {
+      const rows = [];
+      rows.push(s.auddConfigured
+        ? { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> đã sẵn sàng — bấm nút micro, đưa máy lại gần loa khoảng 8 giây.' }
+        : { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> cần token AudD (miễn phí có bản dùng thử). <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
+      rows.push({ icon: '🔎', html: '<b>Tìm lời nhanh</b> để hát theo — gõ tên bài hoặc ca sĩ, có lời đồng bộ là hát được ngay.' });
+      if (s.notificationAccess) {
+        rows.push({ icon: '🎵', html: '<b>Tự nhận bài đang phát</b> trên điện thoại đang bật — phát nhạc trên Spotify, YouTube Music… là có lời.' });
+      } else if (window.LoiHooks) {
+        rows.push({ icon: '🎵', html: '<b>Tự hiện lời khi phát nhạc</b> trên Spotify, YouTube Music… <button type="button" class="link-inline" data-media-access>Bật quyền truy cập thông báo</button>' });
+      }
+      els.hintPanel.hidden = false;
+      els.hintList.innerHTML = '';
+      for (const row of rows) {
+        const wrap = document.createElement('div');
+        wrap.className = 'hint-row';
+        const icon = document.createElement('span');
+        icon.className = 'hint-icon';
+        icon.textContent = row.icon;
+        const body = document.createElement('div');
+        body.innerHTML = row.html;
+        const mediaBtn = body.querySelector('[data-media-access]');
+        if (mediaBtn) mediaBtn.addEventListener('click', () => window.LoiHooks && window.LoiHooks.openNotificationAccess());
+        wrap.append(icon, body);
+        els.hintList.append(wrap);
+      }
+      return;
+    }
     const rows = [];
     rows.push(s.local
       ? { icon: '🖥️', html: '<b>Máy này</b> tự nhận bài đang phát từ Spotify, YouTube hay bất kỳ app nhạc nào.' }
@@ -655,10 +734,13 @@
       const res = await fetch(`/api/now?source=${encodeURIComponent(state.source)}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('http');
       const data = await res.json();
+      const prevStatus = state.status || {};
       if (data.sources) {
         state.status = data.sources;
+        document.body.classList.toggle('platform-android', state.status.platform === 'android');
         renderSourceHints();
       }
+      maybeRefreshIdle(prevStatus);
       state.available = data.available || [];
       state.chosen = data.chosen || null;
       syncSourceOptions(state.available, state.chosen);
@@ -759,16 +841,28 @@
     els.lyrics.className = 'lyrics';
     els.lyrics.innerHTML = '';
     updateCustomButton();
-    renderLyricsEmpty({
-      icon: '🎙️',
-      title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
-      text: 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” — app thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro) rồi tự tìm lời. Nếu âm thanh phát từ thiết bị khác, hãy dùng “Nghe bằng micro”. Cần token AudD trong Cài đặt.',
-      actions: [
-        { label: 'Nghe trực tiếp từ máy', run: () => openSystemListen(), primary: true },
-        { label: 'Nghe bằng micro', run: () => openMic() },
-        { label: 'Tìm bài thủ công', run: () => openSearch('') },
-      ],
-    });
+    if (isAndroid()) {
+      renderLyricsEmpty({
+        icon: '🎙️',
+        title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
+        text: 'Trang này không gửi tên bài và ca sĩ cho điện thoại. Bấm “Nghe bằng micro” — đưa máy lại gần loa khoảng 8 giây để Lời đoán tên bài và tìm lời. Cần token AudD trong Cài đặt.',
+        actions: [
+          { label: 'Nghe bằng micro', run: () => openMic(), primary: true },
+          { label: 'Tìm bài thủ công', run: () => openSearch('') },
+        ],
+      });
+    } else {
+      renderLyricsEmpty({
+        icon: '🎙️',
+        title: `Không lấy được tên bài từ ${t.site || 'trình duyệt'}`,
+        text: 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” — app thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro) rồi tự tìm lời. Nếu âm thanh phát từ thiết bị khác, hãy dùng “Nghe bằng micro”. Cần token AudD trong Cài đặt.',
+        actions: [
+          { label: 'Nghe trực tiếp từ máy', run: () => openSystemListen(), primary: true },
+          { label: 'Nghe bằng micro', run: () => openMic() },
+          { label: 'Tìm bài thủ công', run: () => openSearch('') },
+        ],
+      });
+    }
     updateCustomButton();
   }
 
@@ -795,9 +889,13 @@
     hideLiveNotice();
     els.lyrics.className = 'lyrics';
     els.nowCard.classList.remove('playing');
-    els.nowBadgeText.textContent = 'Đang chờ nhạc…';
-    els.trackTitle.textContent = 'Chưa có bài nào';
-    els.trackArtist.textContent = 'Mở một app nhạc trên máy này, hoặc kết nối Spotify để nghe từ thiết bị khác.';
+    const s = state.status || {};
+    const android = s.platform === 'android';
+    els.nowBadgeText.textContent = android ? 'Sẵn sàng cùng bạn' : 'Đang chờ nhạc…';
+    els.trackTitle.textContent = android ? 'Nghe bài gì, hát bài đó' : 'Chưa có bài nào';
+    els.trackArtist.textContent = android
+      ? 'Bấm micro để biết tên bài đang phát quanh bạn, hoặc tìm bài hát để xem lời và hát theo.'
+      : 'Mở một app nhạc trên máy này, hoặc kết nối Spotify để nghe từ thiết bị khác.';
     els.coverImg.hidden = true;
     els.coverImg.removeAttribute('src');
     els.coverFallback.hidden = false;
@@ -815,12 +913,31 @@
     els.lyrics.className = 'lyrics';
     els.lyrics.innerHTML = '';
     state.lines = [];
-    renderLyricsEmpty({
-      icon: '♪',
-      title: 'Chờ một bài hát…',
-      text: 'Khi bạn phát nhạc, lời bài hát sẽ hiện ở đây. Hoặc tìm một bài bất kỳ bằng nút tìm kiếm.',
-      action: { label: 'Tìm bài hát', run: () => openSearch('') },
-    });
+    syncOverlay();
+    if (android) {
+      const actions = [
+        { label: 'Nghe & đoán bài', run: () => openMic(), primary: true },
+        { label: 'Tìm bài hát', run: () => openSearch('') },
+      ];
+      if (!s.notificationAccess && window.LoiHooks) {
+        actions.push({ label: 'Tự nhận nhạc đang phát', run: () => window.LoiHooks.openNotificationAccess() });
+      }
+      renderLyricsEmpty({
+        icon: '🎤',
+        title: 'Nghe bài gì, hát bài đó',
+        text: s.notificationAccess
+          ? 'Phát nhạc trên Spotify, YouTube Music… Lời sẽ tự hiện lời bài đang phát. Hoặc bấm micro để đoán bài đang phát quanh bạn, hay tìm bài hát để hát theo.'
+          : 'Bấm “Nghe & đoán bài” để Lời nhận ra bài đang phát quanh bạn (cần token AudD trong Cài đặt), hoặc “Tìm bài hát” để tra lời thật nhanh. Bật “Tự nhận nhạc đang phát” để Lời tự hiện lời khi bạn phát nhạc trên điện thoại.',
+        actions,
+      });
+    } else {
+      renderLyricsEmpty({
+        icon: '♪',
+        title: 'Chờ một bài hát…',
+        text: 'Khi bạn phát nhạc, lời bài hát sẽ hiện ở đây. Hoặc tìm một bài bất kỳ bằng nút tìm kiếm.',
+        action: { label: 'Tìm bài hát', run: () => openSearch('') },
+      });
+    }
   }
 
   function badgeText(t) {
@@ -840,7 +957,9 @@
     renderPlayState();
     if (t.unidentified) {
       els.trackTitle.textContent = `Đang phát từ ${t.site || 'trình duyệt'}`;
-      els.trackArtist.textContent = 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” để nhận diện bằng âm thanh đang phát trên máy.';
+      els.trackArtist.textContent = isAndroid()
+        ? 'Trang này không gửi tên bài và ca sĩ cho điện thoại. Bấm “Nghe bằng micro” hoặc tìm bài thủ công.'
+        : 'Trang này không gửi tên bài và ca sĩ cho Windows. Bấm “Nghe trực tiếp từ máy” để nhận diện bằng âm thanh đang phát trên máy.';
     } else {
       els.trackTitle.textContent = t.title || 'Không rõ tên bài';
       els.trackArtist.textContent = [t.artist || 'Không rõ nghệ sĩ', t.album && t.album !== t.title ? t.album : '']
@@ -1082,16 +1201,24 @@
           ],
         });
         updateCustomButton();
+        syncOverlay();
         return;
       }
       const t = state.track || {};
       const webQuery = `${t.title || ''} ${t.artist || ''} lyrics`.trim();
+      // A title can be wrong or not a song at all (a TikTok/Facebook video
+      // caption, a page heading, a podcast...). Listening to the actual audio
+      // is the reliable fallback, so offer it right here.
+      const listenAction = isAndroid()
+        ? { label: 'Nghe bằng micro', run: () => openMic() }
+        : { label: 'Nghe trực tiếp từ máy', run: () => openSystemListen() };
       renderLyricsEmpty({
         icon: '🔎',
         title: 'Chưa tìm thấy lời cho bài này',
-        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài bị lệch. Bạn có thể tự thêm lời, thử lại, tìm bản khác hoặc tra trên web.',
+        text: 'Kho LRCLIB chưa có lời cho bài này (thường gặp ở bài mới phát hành), hoặc tên bài không đúng — ví dụ nhạc trong video TikTok, Facebook chỉ gửi mô tả video thay vì tên bài. Bạn có thể nghe trực tiếp để Lời đoán đúng bài đang phát, tự thêm lời, thử lại, tìm bản khác hoặc tra trên web.',
         actions: [
-          { label: 'Thêm lời của bạn', run: () => openCustomEditor(), primary: true },
+          { ...listenAction, primary: true },
+          { label: 'Thêm lời của bạn', run: () => openCustomEditor() },
           { label: 'Thử lại', run: () => loadLyrics(true) },
           { label: 'Tìm bản khác', run: () => openSearch(`${t.title || ''} ${t.artist || ''}`.trim()) },
           {
@@ -1101,6 +1228,7 @@
         ],
       });
       updateCustomButton();
+      syncOverlay();
       return;
     }
 
@@ -1116,6 +1244,7 @@
         action: null,
       });
       updateCustomButton();
+      syncOverlay();
       return;
     }
 
@@ -1164,6 +1293,7 @@
     els.providerText.textContent = provider;
     els.unpinBtn.hidden = !state.pinned;
     updateCustomButton();
+    syncOverlay();
   }
 
   function findActiveLine(time) {
@@ -1194,13 +1324,14 @@
     const prev = state.activeIndex;
     if (prev >= 0 && state.lines[prev]) state.lines[prev].classList.remove('active');
     state.activeIndex = idx;
-    if (idx < 0 || !state.lines[idx]) return;
+    if (idx < 0 || !state.lines[idx]) { syncOverlay(); return; }
     state.lines[idx].classList.add('active');
     els.lyrics.classList.remove('no-sync');
     for (let i = 0; i < state.lines.length; i++) {
       state.lines[i].classList.toggle('past', i < idx);
     }
     if (Date.now() - state.userScrolledAt > 4000) scrollLineIntoView(state.lines[idx]);
+    syncOverlay();
   }
 
   /* ------------------------------------------------------------- progress */
@@ -1377,6 +1508,7 @@
   function pinTrack(track) {
     state.pinned = { ...track, isPlaying: false };
     state.track = state.pinned;
+    state.idleRendered = false; // a pinned song is a real track: show "Thêm lời của bạn" etc.
     state.segmentLoading = false;
     state.basePosition = null;
     state.lines = [];
@@ -1537,14 +1669,16 @@
     };
     const texts = {
       setup: 'Chưa có token AudD. Bấm nút bánh răng (Cài đặt) để dán token, hoặc bấm Thử micro để cấp quyền và kiểm tra micro ngay.',
-      requesting: 'Bấm "Cho phép" nếu trình duyệt hỏi quyền micro.',
-      recording: 'Dùng khi âm thanh phát từ thiết bị khác (điện thoại, loa ngoài…). Để loa phát gần micro khoảng 8 giây.',
+      requesting: 'Bấm “Cho phép” nếu hệ thống hỏi quyền micro.',
+      recording: isAndroid()
+        ? 'Đưa máy lại gần loa hoặc nguồn phát khoảng 8 giây — Lời sẽ nghe và đoán tên bài.'
+        : 'Dùng khi âm thanh phát từ thiết bị khác (điện thoại, loa ngoài…). Để loa phát gần micro khoảng 8 giây.',
       'sys-listening': 'App đang thu 8 giây âm thanh đang phát trên chính máy này (không dùng micro). Giữ nguyên âm thanh đang phát nhé.',
       recognizing: 'Đang so khớp đoạn âm thanh với cơ sở dữ liệu…',
       testing: 'Nói gì đó hoặc bật nhạc gần máy để xem mức âm lượng.',
-      'mic-ok': 'Micro đã hoạt động. Chỉ cần token AudD trong config.json là có thể nghe loa đoán bài.',
+      'mic-ok': 'Micro đã hoạt động. Chỉ cần token AudD trong Cài đặt là có thể nghe và đoán bài.',
       match: '',
-      nomatch: 'Thử lại với âm thanh to, rõ hơn, hoặc để micro gần loa hơn.',
+      nomatch: 'Thử lại khi âm thanh to, rõ hơn và để máy gần loa hơn nhé.',
       error: '',
     };
     els.micTitle.textContent = titles[mode] || '';
@@ -1654,7 +1788,9 @@
       });
     } catch (err) {
       setMicState('error', err && err.name === 'NotAllowedError'
-        ? 'Bạn chưa cho phép dùng micro. Cấp quyền micro cho trang này rồi thử lại.'
+        ? (isAndroid()
+          ? 'Bạn chưa cho phép dùng micro. Vào Cài đặt điện thoại → Ứng dụng → Lời → Quyền → cho phép Micro rồi thử lại.'
+          : 'Bạn chưa cho phép dùng micro. Cấp quyền micro cho trang này rồi thử lại.')
         : 'Không mở được micro trên thiết bị này.');
       return;
     }
@@ -1664,6 +1800,7 @@
     }
     mic.stream = stream;
     mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (mic.ctx.state === 'suspended') { try { await mic.ctx.resume(); } catch { /* keep going */ } }
     mic.source = mic.ctx.createMediaStreamSource(stream);
     mic.processor = mic.ctx.createScriptProcessor(4096, 1, 1);
     mic.mute = mic.ctx.createGain();
@@ -1729,6 +1866,7 @@
     }
     mic.stream = stream;
     mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (mic.ctx.state === 'suspended') { try { await mic.ctx.resume(); } catch { /* keep going */ } }
     mic.source = mic.ctx.createMediaStreamSource(stream);
     mic.processor = mic.ctx.createScriptProcessor(4096, 1, 1);
     mic.mute = mic.ctx.createGain();
@@ -1825,6 +1963,13 @@
       toast('Chưa có lời để sao chép');
       return;
     }
+    if (window.LoiHooks && window.LoiHooks.copy) {
+      try {
+        window.LoiHooks.copy(text);
+        toast('Đã sao chép lời bài hát');
+        return;
+      } catch { /* fall through to the web clipboard */ }
+    }
     try {
       await navigator.clipboard.writeText(text);
       toast('Đã sao chép lời bài hát');
@@ -1836,6 +1981,10 @@
   function toggleFocus(force) {
     const on = document.body.classList.toggle('focus', typeof force === 'boolean' ? force : undefined);
     els.focusBtn.title = on ? 'Thoát chế độ tập trung (F)' : 'Chế độ tập trung (F)';
+    // singing / livestream: keep the phone screen awake while focus mode is on
+    try {
+      if (window.LoiHooks && window.LoiHooks.setKeepAwake) window.LoiHooks.setKeepAwake(on);
+    } catch { /* optional */ }
   }
 
   /* ---------------------------------------------------------------- events */
@@ -1880,6 +2029,7 @@
     els.offsetDown.addEventListener('click', () => setOffset(state.offset - 0.5));
     els.offsetUp.addEventListener('click', () => setOffset(state.offset + 0.5));
     els.copyBtn.addEventListener('click', copyLyrics);
+    if (els.overlayBtn) els.overlayBtn.addEventListener('click', () => { if (window.LoiOverlay) window.LoiOverlay.toggle(); });
     els.unpinBtn.addEventListener('click', unpin);
 
     els.customBtn.addEventListener('click', openCustomEditor);
@@ -2006,6 +2156,8 @@
 
   function init() {
     els.sourceSelect.value = state.source;
+    // Android floating-lyrics overlay asks for a button refresh when it opens/closes.
+    window.LoiOverlayChanged = () => { updateOverlayButton(); };
     initWave();
     bindEvents();
     renderRecent();

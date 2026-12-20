@@ -8,7 +8,7 @@
 //
 // Bump CACHE_VERSION whenever the shell files change.
 
-const CACHE_VERSION = 'loi-shell-v1.5.0';
+const CACHE_VERSION = 'loi-shell-v1.6.0';
 const SHELL = [
   '/',
   '/index.html',

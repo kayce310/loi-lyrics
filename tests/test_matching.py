@@ -237,12 +237,30 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(server.placeholder_site("NhacCuaTui - Nghe nhạc mới HOT nhất, tải nhạc MP3 chất lượng cao"), "NhacCuaTui")
         self.assertEqual(server.placeholder_site("Spotify – Web Player"), "Spotify")
         self.assertEqual(server.placeholder_site("Microsoft Edge"), "Trình duyệt")
+        # social / short-video feeds that play music inside videos
+        self.assertEqual(server.placeholder_site("TikTok - Make Your Day"), "TikTok")
+        self.assertEqual(server.placeholder_site("TikTok"), "TikTok")
+        self.assertEqual(server.placeholder_site("(3) TikTok - Make Your Day"), "TikTok")
+        # TikTok search / feed tabs (seen in the wild when a song plays on tiktok.com)
+        self.assertEqual(server.placeholder_site("Find 'supercar remix' on TikTok | TikTok"), "TikTok")
+        self.assertEqual(server.placeholder_site("TikTok | Watch, follow and discover"), "TikTok")
+        self.assertEqual(server.placeholder_site("Reels | Facebook"), "Facebook")
+        self.assertEqual(server.placeholder_site("Facebook"), "Facebook")
+        self.assertEqual(server.placeholder_site("(2) Facebook"), "Facebook")
+        self.assertEqual(server.placeholder_site("Instagram"), "Instagram")
+        self.assertEqual(server.placeholder_site("X. It's what's happening / X"), "X")
+        self.assertEqual(server.placeholder_site("Twitch"), "Twitch")
+        self.assertEqual(server.placeholder_site("Netflix"), "Netflix")
         # real songs / normal sessions must not be flagged
         self.assertIsNone(server.placeholder_site("one life", "charlieonnafriday"))
         self.assertIsNone(server.placeholder_site("one life"))
         self.assertIsNone(server.placeholder_site("Radio"))
         self.assertIsNone(server.placeholder_site("See Tình - Hoàng Thùy Linh | Zing MP3"))
         self.assertIsNone(server.placeholder_site("Mùa Hè Của Tôi", "Hoàng Dũng"))
+        # a real song literally named after a site still carries an artist
+        self.assertIsNone(server.placeholder_site("TikTok", "Kesha"))
+        self.assertIsNone(server.placeholder_site("TikTok - Make Your Day", "Some Artist"))
+        self.assertIsNone(server.placeholder_site("Threads of Time - Piano Cover"))
 
 
 class CustomLyricsTests(unittest.TestCase):
@@ -292,6 +310,44 @@ class CustomLyricsTests(unittest.TestCase):
         # empty text is rejected
         _, status = server.custom_handle_save({"artist": "a", "title": "b", "text": "   "})
         self.assertEqual(status, 400)
+
+    def test_own_lyrics_apply_to_song_opened_from_search_results(self):
+        # Songs opened from manual search carry an LRCLIB id ("lyricsId"); the
+        # listener's own lyrics must still override the id lookup, and edits /
+        # deletions must show up on the very next (even cached) request.
+        fake_item = {"id": 999001, "trackName": "Bài Từ Kết Quả Tìm Kiếm", "artistName": "Ca Sĩ Thử",
+                     "albumName": "Album", "duration": 200, "syncedLyrics": "[00:01.00] Lời gốc\n[00:04.00] Câu hai",
+                     "plainLyrics": "Lời gốc\nCâu hai", "instrumental": False}
+        old_get = server.lrclib_get_by_id
+        server.lrclib_get_by_id = lambda tid: fake_item if str(tid) == "999001" else None
+        try:
+            q = {"id": "999001"}
+            before = server.handle_lyrics(q)
+            self.assertTrue(before["found"])
+            self.assertEqual(before["provider"], "LRCLIB")
+            self.assertFalse(before.get("custom"))
+            # add own lyrics via the same endpoints the dialog uses
+            res, status = server.custom_handle_save({"artist": fake_item["artistName"], "title": fake_item["trackName"],
+                                                     "text": "[00:02.00] Lời của tôi\n[00:05.00] Câu riêng"})
+            self.assertEqual(status, 200)
+            key = res["entry"]["key"]
+            mine = server.handle_lyrics({"id": "999001", "fresh": "1"})
+            self.assertTrue(mine["found"])
+            self.assertTrue(mine["custom"])
+            self.assertEqual(mine["provider"], "Kho của bạn")
+            self.assertEqual(mine["customKey"], key)
+            self.assertIn("Lời của tôi", mine["synced"])
+            # cached lookup (no fresh flag) must already see the own lyrics
+            cached = server.handle_lyrics({"id": "999001"})
+            self.assertTrue(cached.get("custom"))
+            # deleting restores the LRCLIB lyrics
+            server.custom_handle_delete({"key": key})
+            again = server.handle_lyrics({"id": "999001", "fresh": "1"})
+            self.assertFalse(again.get("custom"))
+            self.assertEqual(again["provider"], "LRCLIB")
+            self.assertIn("Lời gốc", again["synced"])
+        finally:
+            server.lrclib_get_by_id = old_get
 
 
 class PlaylistTests(unittest.TestCase):

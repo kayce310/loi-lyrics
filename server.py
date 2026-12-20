@@ -208,16 +208,39 @@ def app_slug(text):
 # instead of searching lyrics for a homepage slogan.
 PLACEHOLDER_HINT_RE = re.compile(
     r"(?i)(nghe nhạc|nghe nhac|tải nhạc|tai nhac|nhạc mới|nhac moi|nhạc hot|nhac hot|hot nhất|hot nhat|trực tuyến|online|"
-    r"miễn phí|mien phi|chất lượng cao|chat luong cao|free|listen|stream|download|trang chủ|new tab|microsoft edge|google chrome)"
+    r"miễn phí|mien phi|chất lượng cao|chat luong cao|free|listen|stream|download|trang chủ|new tab|microsoft edge|google chrome|"
+    # social / video feeds (TikTok, Facebook, Instagram, X...) that play music
+    # inside videos but only publish the site's own tagline to Windows
+    r"make your day|what'?s happening|happening now|log ?in|sign ?up|đăng nhập|đăng ký|watch|explore|for you|reels|"
+    r"bảng feed|news feed|mạng xã hội|social network)"
 )
+# Each entry: (display name, brand(a), brand(b)). brand(a) is the strict,
+# start-anchored brand used to recognise "TikTok - Make Your Day"-style page
+# titles; brand(b) also catches brand mentions anywhere in a tagline.
 PLACEHOLDER_SITE_NAMES = [
-    ("NhacCuaTui", re.compile(r"(?i)nhaccuatui|nhạc của tui|nhac cua tui")),
-    ("Zing MP3", re.compile(r"(?i)zing\s*mp3|zingmp3")),
-    ("SoundCloud", re.compile(r"(?i)soundcloud")),
-    ("YouTube", re.compile(r"(?i)^youtube\b")),
-    ("Spotify", re.compile(r"(?i)^spotify\b")),
-    ("Trình duyệt", re.compile(r"(?i)microsoft edge|google chrome|new tab|trang chủ")),
+    ("NhacCuaTui", re.compile(r"(?i)nhaccuatui|nhạc của tui|nhac cua tui"), re.compile(r"(?i)nhaccuatui|nhạc của tui|nhac cua tui")),
+    ("Zing MP3", re.compile(r"(?i)zing\s*mp3|zingmp3"), re.compile(r"(?i)zing\s*mp3|zingmp3")),
+    ("SoundCloud", re.compile(r"(?i)^soundcloud\b"), re.compile(r"(?i)soundcloud")),
+    ("YouTube", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?youtube\b"), re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?youtube\b")),
+    ("Spotify", re.compile(r"(?i)^spotify\b"), re.compile(r"(?i)^spotify\b")),
+    ("TikTok", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?tiktok\b"), re.compile(r"(?i)tiktok")),
+    ("Facebook", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?facebook\b"), re.compile(r"(?i)facebook")),
+    ("Instagram", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?instagram\b"), re.compile(r"(?i)instagram")),
+    ("Threads", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?threads\b"), re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?threads\b")),
+    ("X", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?(?:x\.com|twitter)\b"), re.compile(r"(?i)what'?s happening|\bx\.com\b|\btwitter\b")),
+    ("Twitch", re.compile(r"(?i)^(?:\(\d+\+?\)\s*)?twitch\b"), re.compile(r"(?i)twitch")),
+    ("Netflix", re.compile(r"(?i)^netflix\b"), re.compile(r"(?i)netflix")),
+    ("Dailymotion", re.compile(r"(?i)^dailymotion\b"), re.compile(r"(?i)dailymotion")),
+    ("Bilibili", re.compile(r"(?i)^bilibili\b|^哔哩哔哩"), re.compile(r"(?i)bilibili|哔哩哔哩")),
+    ("Douyin", re.compile(r"(?i)^douyin\b|^抖音"), re.compile(r"(?i)douyin|抖音")),
+    ("Vimeo", re.compile(r"(?i)^vimeo\b"), re.compile(r"(?i)vimeo")),
+    ("Trình duyệt", re.compile(r"(?i)microsoft edge|google chrome|new tab|trang chủ"), re.compile(r"(?i)microsoft edge|google chrome|new tab|trang chủ")),
 ]
+# Short-video / social feeds put all sorts of text in the tab title
+# ("Find 'supercar remix' on TikTok | TikTok", "TikTok - Make Your Day",
+# "Reels | Facebook"...). When such a brand appears and no artist is given,
+# it is a feed page, not a song. Music sites above keep the stricter rule.
+SOCIAL_FEED_SITES = {"TikTok", "Facebook", "Instagram", "X", "Twitch", "Netflix", "Dailymotion", "Bilibili", "Douyin", "Vimeo"}
 
 
 def placeholder_site(title, artist=""):
@@ -229,11 +252,19 @@ def placeholder_site(title, artist=""):
     t = (title or "").strip()
     if not t or (artist or "").strip():
         return None
-    for name, rx in PLACEHOLDER_SITE_NAMES:
-        if rx.search(t):
-            if PLACEHOLDER_HINT_RE.search(t) or len(norm(t).split()) <= 3 or len(t) > 45:
-                return name
-            return None
+    words = len(norm(t).split())
+    for name, strict_rx, brand_rx in PLACEHOLDER_SITE_NAMES:
+        if not brand_rx.search(t):
+            continue
+        # "TikTok - Make Your Day" / "Facebook" / "X. It's what's happening":
+        # starts with the brand itself and has no artist -> the page title.
+        if strict_rx.match(t) and words <= 4:
+            return name
+        if PLACEHOLDER_HINT_RE.search(t) or words <= 3 or len(t) > 45:
+            return name
+        if name in SOCIAL_FEED_SITES and words <= 10:
+            return name
+        return None
     return None
 
 
@@ -2015,12 +2046,32 @@ def handle_lyrics(query):
     duration = query.get("duration")
     position = query.get("position")
 
+    fresh = query.get("fresh") == "1"
     if track_id:
-        key = "id:" + str(track_id)
-        hit = cache_get(key)
-        if hit is not None:
-            return hit
-        result = shape_lyrics(lrclib_get_by_id(track_id)) or {"found": False}
+        # The cache key includes the own-lyrics version: when a song opened from
+        # search results gets "Lời của bạn" added, edited or deleted, the next
+        # lookup by id must reflect it immediately.
+        key = "id:" + str(track_id) + "|cv" + custom_version()
+        if not fresh:
+            hit = cache_get(key)
+            if hit is not None:
+                return hit
+        item = lrclib_get_by_id(track_id)
+        result = shape_lyrics(item) or {"found": False}
+        if item and result:
+            ckey, centry = custom_get(item.get("artistName"), item.get("trackName"))
+            if ckey:
+                synced, plain = custom_lyrics_parts(centry.get("text"))
+                patched = dict(item)
+                patched["syncedLyrics"] = synced
+                patched["plainLyrics"] = plain
+                patched["_confidence"] = "high"
+                shaped = shape_lyrics(patched, provider="Kho của bạn")
+                if shaped:
+                    shaped["custom"] = True
+                    shaped["customKey"] = ckey
+                    shaped["confidence"] = "high"
+                    result = shaped
         cache_set(key, result)
         return result
 
@@ -2041,7 +2092,6 @@ def handle_lyrics(query):
     if ckey:
         return custom_track_result(centry, ckey, duration_num)
 
-    fresh = query.get("fresh") == "1"
     ne_flag = "ne" if load_config()["netease"]["enabled"] else "-"
     key = "|".join(["lr13", str(int(custom_version().split("-")[0] or 0)),
                     str(int(custom_version().split("-")[-1] or 0)), ne_flag,
