@@ -407,22 +407,39 @@ class UpdateUiWiringTests(unittest.TestCase):
             "updateStatus(info)",
         ):
             self.assertIn(needle, ajs, f"android.js missing {needle}")
-        main_java = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "MainActivity.java").read_text(encoding="utf-8")
+        java_dir = ROOT / "android" / "java" / "app" / "loi" / "lyrics"
+        main_java = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
         for needle in (
             "startUpdateInstall", "downloadUpdateApk", "SHA-256", "loi-update.apk",
-            "ACTION_MANAGE_UNKNOWN_APP_SOURCES", "ACTION_VIEW", "FLAG_GRANT_READ_URI_PERMISSION",
-            "UpdateFileProvider.AUTHORITY", "canRequestPackageInstalls",
+            "ACTION_MANAGE_UNKNOWN_APP_SOURCES", "canRequestPackageInstalls",
+            # Android app-store style self-update: PackageInstaller session, not an installer intent.
+            "PackageInstaller", "setAppPackageName", "INSTALL_REASON_USER",
+            "setRequireUserAction", "USER_ACTION_NOT_REQUIRED",
+            "openWrite", "session.commit(pending.getIntentSender())",
+            "STATUS_PENDING_USER_ACTION", "STATUS_FAILURE_ABORTED", "MY_PACKAGE_REPLACED",
+            "getPackageArchiveInfo", "getApkContentsSigners", "sameSigners", "verifyUpdateApk",
+            "conn.setRequestProperty(\"Range\"",
         ):
             self.assertIn(needle, main_java, f"MainActivity.java missing {needle}")
+        for banned in ("application/vnd.android.package-archive", "UpdateFileProvider", "FLAG_GRANT_READ_URI_PERMISSION"):
+            self.assertNotIn(banned, main_java, f"MainActivity.java should no longer use {banned}")
         manifest = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", manifest)
-        self.assertIn('android:name=".UpdateFileProvider"', manifest)
-        self.assertIn('android:authorities="app.loi.lyrics.updatefile"', manifest)
-        self.assertIn('android:exported="false"', manifest)
-        provider = (ROOT / "android" / "java" / "app" / "loi" / "lyrics" / "UpdateFileProvider.java").read_text(encoding="utf-8")
-        self.assertIn('AUTHORITY = "app.loi.lyrics.updatefile"', provider)
-        self.assertIn('APK_NAME = "loi-update.apk"', provider)
-        self.assertIn("MODE_READ_ONLY", provider)
+        self.assertIn("android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION", manifest)
+        self.assertIn('android:name=".UpdateInstallReceiver"', manifest)
+        self.assertIn("android.intent.action.MY_PACKAGE_REPLACED", manifest)
+        self.assertNotIn("UpdateFileProvider", manifest)
+        self.assertNotIn("app.loi.lyrics.updatefile", manifest)
+        self.assertFalse((java_dir / "UpdateFileProvider.java").exists())
+        receiver = (java_dir / "UpdateInstallReceiver.java").read_text(encoding="utf-8")
+        for needle in (
+            'ACTION_STATUS = "app.loi.lyrics.UPDATE_STATUS"',
+            "Intent.ACTION_MY_PACKAGE_REPLACED", "PackageInstaller.EXTRA_STATUS",
+            "STATUS_PENDING_USER_ACTION", "Intent.EXTRA_INTENT", "ctx.startActivity(confirm)",
+        ):
+            self.assertIn(needle, receiver, f"UpdateInstallReceiver.java missing {needle}")
+        bridge = (java_dir / "LoiBridge.java").read_text(encoding="utf-8")
+        self.assertIn("activity.startUpdateInstall(url, sha256Hex)", bridge)
 
     def test_android_check_uses_cached_release_and_install_keeps_verification(self):
         ajs = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")

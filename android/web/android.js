@@ -1223,7 +1223,7 @@
   }
 
   function appVersion() {
-    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.1'); } catch (e) { return '1.8.1'; }
+    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.2'); } catch (e) { return '1.8.2'; }
   }
 
   function makeStatus() {

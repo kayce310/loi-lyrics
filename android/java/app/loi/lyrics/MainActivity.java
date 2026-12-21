@@ -3,10 +3,17 @@ package app.loi.lyrics;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -18,6 +25,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.util.Base64;
@@ -92,6 +101,7 @@ public class MainActivity extends Activity {
     private volatile boolean updateDownloading = false;
     private volatile boolean pendingUpdateInstall = false;
     private volatile File updateApkFile = null;
+    private volatile String updateTargetVersion = "";
 
     // --- floating lyrics overlay (livestream / singing) ------------------
     private WindowManager windowManager;
@@ -124,6 +134,8 @@ public class MainActivity extends Activity {
             getWindow().setNavigationBarColor(Color.parseColor("#070810"));
         } catch (Exception ignored) { }
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        sCurrent = new WeakReference<>(this);
+        prepareUpdateState();
 
         // If notification access is already granted but the media listener is not
         // bound (can happen after an app update or on aggressive ROMs), ask the
@@ -520,10 +532,26 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------- app self-update
+    // android.js checks GitHub Releases and calls startUpdateInstall(). We
+    // download LoiBaiHat-android.apk, verify SHA-256 + package + signing
+    // certificate + newer versionCode, then hand the APK to a PackageInstaller
+    // session — the same mechanism app stores use. On Android 12+ the session
+    // asks for no user action (USER_ACTION_NOT_REQUIRED +
+    // UPDATE_PACKAGES_WITHOUT_USER_ACTION) once "install unknown apps" is
+    // allowed for Lời bài hát, so the update installs silently in the
+    // background and Android replaces + reopens the app (MY_PACKAGE_REPLACED).
+    // Where the system still wants confirmation (Android 11 and older, first
+    // update on some ROMs, or the permission was revoked) it sends
+    // STATUS_PENDING_USER_ACTION and UpdateInstallReceiver opens Android's own
+    // confirmation dialog; the update then proceeds the same way.
+
+    private static final String UPDATE_PREFS = "loi_update";
+    private static final String PREF_UPDATING_TO = "updating_to";
+    private static WeakReference<MainActivity> sCurrent = new WeakReference<>(null);
 
     void startUpdateInstall(final String url, final String sha256Hex) {
         if (pendingUpdateInstall) {
-            runOnUiThread(() -> launchUpdateInstaller());
+            runOnUiThread(() -> commitUpdateSession());
             return;
         }
         if (updateDownloading) return;
@@ -531,10 +559,25 @@ public class MainActivity extends Activity {
             notifyUpdateStatus("error", 0, "Liên kết cập nhật không hợp lệ.");
             return;
         }
+        updateTargetVersion = versionFromUpdateUrl(url);
         updateDownloading = true;
         Thread t = new Thread(() -> downloadUpdateApk(url, sha256Hex == null ? "" : sha256Hex.trim().toLowerCase()), "loi-update");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static String versionFromUpdateUrl(String url) {
+        try {
+            String marker = "/download/";
+            int i = url.indexOf(marker);
+            if (i < 0) return "";
+            String rest = url.substring(i + marker.length());
+            int slash = rest.indexOf('/');
+            String tag = slash >= 0 ? rest.substring(0, slash) : rest;
+            return tag.replaceFirst("^[vV]", "");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void notifyUpdateStatus(String state, int percent, String message) {
@@ -552,39 +595,102 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
-    private void downloadUpdateApk(String url, String sha256Hex) {
-        HttpURLConnection conn = null;
-        File tmp = new File(getCacheDir(), "loi-update.apk.tmp");
-        File out = new File(getCacheDir(), "loi-update.apk");
+    private String appVersionName() {
         try {
-            if (tmp.exists()) tmp.delete();
-            if (out.exists()) out.delete();
+            return String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * After Android restarted the app on the new version, show "Đã cập nhật lên ..."
+     * once. Also clears stale downloaded APKs from earlier attempts.
+     */
+    private void prepareUpdateState() {
+        try {
+            SharedPreferences sp = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+            final String target = sp.getString(PREF_UPDATING_TO, "");
+            if (!target.isEmpty()) {
+                sp.edit().remove(PREF_UPDATING_TO).apply();
+                String cur = appVersionName();
+                final String msg = (!cur.isEmpty() && target.equals(cur))
+                        ? "Đã cập nhật lời bài hát lên phiên bản " + cur
+                        : "Đã cập nhật lời bài hát";
+                mainHandler.postDelayed(() -> {
+                    try { android.widget.Toast.makeText(MainActivity.this, msg, android.widget.Toast.LENGTH_LONG).show(); } catch (Exception ignored) { }
+                }, 900);
+            }
+            File apk = new File(getCacheDir(), "loi-update.apk");
+            File part = new File(getCacheDir(), "loi-update.apk.part");
+            if (apk.exists()) apk.delete();
+            if (part.exists()) part.delete();
+        } catch (Exception ignored) { }
+    }
+
+    private void downloadUpdateApk(String url, String sha256Hex) {
+        File part = new File(getCacheDir(), "loi-update.apk.part");
+        File out = new File(getCacheDir(), "loi-update.apk");
+        HttpURLConnection conn = null;
+        boolean verifying = false;
+        try {
             updateApkFile = null;
-            String currentUrl = url;
+            long existing = part.isFile() ? part.length() : 0;
+            if (existing > 64L * 1024 * 1024) {
+                part.delete();
+                existing = 0;
+            }
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            long done = 0;
+            if (existing > 0) {
+                try (InputStream in = new FileInputStream(part)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+                }
+            }
+            long done = existing;
+            long total = 0;
+            String currentUrl = url;
             int redirects = 0;
-            notifyUpdateStatus("downloading", 0, "Đang tải bản cập nhật…");
+            notifyUpdateStatus("downloading", 0, existing > 0 ? "Đang tải tiếp bản cập nhật…" : "Đang tải bản cập nhật…");
             while (true) {
                 conn = (HttpURLConnection) new URL(currentUrl).openConnection();
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "loi-android/1.8.1");
+                conn.setRequestProperty("User-Agent", "loi-android/1.8.2");
                 conn.setRequestProperty("Accept", "application/octet-stream");
+                if (existing > 0) conn.setRequestProperty("Range", "bytes=" + existing + "-");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
                     conn.disconnect();
                     conn = null;
-                    if (loc == null || !loc.startsWith("https://") || ++redirects > 5) throw new Exception("redirect");
+                    if (loc == null || !loc.startsWith("https://") || ++redirects > 6) throw new Exception("redirect");
                     currentUrl = loc;
                     continue;
                 }
-                if (code != 200) throw new Exception("HTTP " + code);
-                long total = 0;
-                try { total = conn.getContentLengthLong(); } catch (Exception ignored) { }
-                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                if (code == 416 && existing > 0) {
+                    // Stale or oversized partial file: start over from zero.
+                    conn.disconnect();
+                    conn = null;
+                    part.delete();
+                    existing = 0;
+                    done = 0;
+                    md = MessageDigest.getInstance("SHA-256");
+                    continue;
+                }
+                boolean resumed = code == 206 && existing > 0;
+                if (code != 200 && !resumed) throw new Exception("HTTP " + code);
+                if (!resumed) {
+                    existing = 0;
+                    done = 0;
+                    md = MessageDigest.getInstance("SHA-256");
+                }
+                long bodyLen = 0;
+                try { bodyLen = conn.getContentLengthLong(); } catch (Exception ignored) { }
+                if (bodyLen > 0) total = (resumed ? existing : 0) + bodyLen;
+                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(part, resumed)) {
                     byte[] buf = new byte[16384];
                     int n;
                     int lastPct = -1;
@@ -604,33 +710,38 @@ public class MainActivity extends Activity {
                 }
                 break;
             }
-            if (!tmp.isFile() || tmp.length() < 200 * 1024) throw new Exception("Tệp cập nhật quá nhỏ");
+            verifying = true;
+            if (!part.isFile() || part.length() < 200 * 1024) throw new Exception("Tệp cập nhật quá nhỏ");
             if (!sha256Hex.isEmpty()) {
                 byte[] digest = md.digest();
                 StringBuilder sb = new StringBuilder();
                 for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
                 if (!sb.toString().equalsIgnoreCase(sha256Hex)) throw new Exception("Mã kiểm tra SHA-256 không khớp");
             }
-            try (FileInputStream zis = new FileInputStream(tmp)) {
+            try (FileInputStream zis = new FileInputStream(part)) {
                 int b0 = zis.read();
                 int b1 = zis.read();
                 if (b0 != 'P' || b1 != 'K') throw new Exception("Tệp cập nhật không phải APK hợp lệ");
             }
+            verifyUpdateApk(part);
             if (out.exists()) out.delete();
-            if (!tmp.renameTo(out)) {
-                try (InputStream in = new FileInputStream(tmp); FileOutputStream fos = new FileOutputStream(out)) {
+            if (!part.renameTo(out)) {
+                try (InputStream in = new FileInputStream(part); FileOutputStream fos = new FileOutputStream(out)) {
                     byte[] buf = new byte[16384];
                     int n;
                     while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
                 }
-                tmp.delete();
+                part.delete();
             }
             updateApkFile = out;
             updateDownloading = false;
-            runOnUiThread(() -> launchUpdateInstaller());
+            runOnUiThread(() -> commitUpdateSession());
         } catch (Exception e) {
             updateDownloading = false;
-            try { if (tmp.exists()) tmp.delete(); } catch (Exception ignored) { }
+            if (verifying) {
+                // Hash / size / signature / package problems: never resume from a bad file.
+                try { part.delete(); } catch (Exception ignored) { }
+            }
             String msg = e.getMessage();
             if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
             if (msg.length() > 80) msg = msg.substring(0, 80);
@@ -640,6 +751,56 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The APK must be this app, newer, and signed with the installed app's key. */
+    @SuppressWarnings("deprecation")
+    private void verifyUpdateApk(File apk) throws Exception {
+        PackageManager pm = getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+        PackageInfo info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+        if (info == null || !getPackageName().equals(info.packageName)) {
+            throw new Exception("Tệp cập nhật không đúng ứng dụng");
+        }
+        PackageInfo installed = pm.getPackageInfo(getPackageName(), flags);
+        long newCode = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        long curCode = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;
+        if (newCode <= curCode) throw new Exception("Bản cập nhật không mới hơn bản đang dùng");
+        Signature[] newSigners;
+        Signature[] curSigners;
+        if (Build.VERSION.SDK_INT >= 28) {
+            SigningInfo ns = info.signingInfo;
+            SigningInfo cs = installed.signingInfo;
+            newSigners = ns == null ? null : ns.getApkContentsSigners();
+            curSigners = cs == null ? null : cs.getApkContentsSigners();
+        } else {
+            newSigners = info.signatures;
+            curSigners = installed.signatures;
+        }
+        if (!sameSigners(newSigners, curSigners)) {
+            throw new Exception("Chữ ký bản cập nhật không khớp ứng dụng đang cài");
+        }
+    }
+
+    private static boolean sameSigners(Signature[] a, Signature[] b) {
+        if (a == null || b == null || a.length == 0 || b.length == 0) return false;
+        for (Signature x : a) {
+            boolean found = false;
+            for (Signature y : b) {
+                if (x != null && x.equals(y)) { found = true; break; }
+            }
+            if (!found) return false;
+        }
+        for (Signature y : b) {
+            boolean found = false;
+            for (Signature x : a) {
+                if (y != null && y.equals(x)) { found = true; break; }
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
     private boolean canInstallApk() {
         try {
             if (Build.VERSION.SDK_INT >= 26) return getPackageManager().canRequestPackageInstalls();
@@ -647,7 +808,22 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    private void launchUpdateInstaller() {
+    private void openUnknownSourcesSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    /** Hands the verified APK to Android's PackageInstaller (the mechanism app stores use). */
+    private void commitUpdateSession() {
         File f = updateApkFile;
         if (f == null || !f.isFile()) {
             notifyUpdateStatus("error", 0, "Không tìm thấy tệp cập nhật.");
@@ -655,31 +831,128 @@ public class MainActivity extends Activity {
         }
         if (!canInstallApk()) {
             pendingUpdateInstall = true;
-            notifyUpdateStatus("permission", 0, "Bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi quay lại để cập nhật.");
-            try {
-                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
-            } catch (Exception e) {
-                try {
-                    Intent intent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(intent);
-                } catch (Exception ignored) { }
-            }
+            notifyUpdateStatus("permission", 0, "Bật một lần “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi quay lại — app sẽ tự cài và mở lại.");
+            openUnknownSourcesSettings();
             return;
         }
         pendingUpdateInstall = false;
         try {
-            Uri uri = Uri.parse("content://" + UpdateFileProvider.AUTHORITY + "/" + f.getName());
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            notifyUpdateStatus("installing", 100, "Đang mở trình cài đặt — bấm Cài đặt để cập nhật. Dữ liệu và quyền đã cấp được giữ nguyên.");
-            startActivity(intent);
+            PackageInstaller pi = getPackageManager().getPackageInstaller();
+            for (PackageInstaller.SessionInfo si : pi.getMySessions()) {
+                try { pi.abandonSession(si.getSessionId()); } catch (Exception ignored) { }
+            }
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            params.setSize(f.length());
+            params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+            if (Build.VERSION.SDK_INT >= 31) {
+                // Ask for Android's silent self-update path (see UPDATE_PACKAGES_WITHOUT_USER_ACTION).
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            }
+            int sessionId = pi.createSession(params);
+            try {
+                try (PackageInstaller.Session session = pi.openSession(sessionId)) {
+                    try (InputStream in = new FileInputStream(f); OutputStream os = session.openWrite("base.apk", 0, f.length())) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                        session.fsync(os);
+                    }
+                    Intent callback = new Intent(this, UpdateInstallReceiver.class).setAction(UpdateInstallReceiver.ACTION_STATUS);
+                    int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    PendingIntent pending = PendingIntent.getBroadcast(this, sessionId, callback, piFlags);
+                    // Remember the target so the reopened app can show "Đã cập nhật lên ...".
+                    String target = updateTargetVersion == null ? "" : updateTargetVersion;
+                    getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().putString(PREF_UPDATING_TO, target.isEmpty() ? "new" : target).commit();
+                    notifyUpdateStatus("installing", 100, "Đang cài bản cập nhật… Ứng dụng sẽ tự mở lại khi xong.");
+                    session.commit(pending.getIntentSender());
+                }
+            } catch (Exception inner) {
+                try { pi.abandonSession(sessionId); } catch (Exception ignored) { }
+                throw inner;
+            }
         } catch (Exception e) {
-            notifyUpdateStatus("error", 0, "Không mở được trình cài đặt (" + e.getClass().getSimpleName() + ").");
+            try { getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(PREF_UPDATING_TO).apply(); } catch (Exception ignored) { }
+            pendingUpdateInstall = false;
+            String msg = e.getMessage();
+            if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
+            if (msg.length() > 80) msg = msg.substring(0, 80);
+            notifyUpdateStatus("error", 0, "Không cài đặt được bản cập nhật (" + msg + ").");
         }
+    }
+
+    /** Session result callback from UpdateInstallReceiver (binder thread-safe, forwarded to the activity). */
+    static void onUpdateSessionStatus(Context ctx, int status, String message) {
+        final MainActivity act = sCurrent == null ? null : sCurrent.get();
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            if (act != null) {
+                act.mainHandler.post(() -> act.notifyUpdateStatus("installing", 100,
+                        "Bấm “Cài đặt” trong hộp thoại của Android để hoàn tất bản cập nhật."));
+            }
+            return;
+        }
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            // Normally Android replaces the app process before this arrives;
+            // MY_PACKAGE_REPLACED then opens the new version.
+            if (act != null) {
+                act.mainHandler.post(() -> act.notifyUpdateStatus("installing", 100,
+                        "Đã cài bản cập nhật — đang mở lại ứng dụng…"));
+            }
+            return;
+        }
+        final String msg = updateFailureMessage(status, message);
+        if (act != null) {
+            final MainActivity a = act;
+            a.mainHandler.post(() -> {
+                a.pendingUpdateInstall = false;
+                a.updateDownloading = false;
+                try { a.getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(PREF_UPDATING_TO).apply(); } catch (Exception ignored) { }
+                a.notifyUpdateStatus("error", 0, msg);
+                a.toast(msg);
+            });
+        }
+    }
+
+    private static String updateFailureMessage(int status, String detail) {
+        switch (status) {
+            case PackageInstaller.STATUS_FAILURE_ABORTED:
+                return "Đã huỷ cài đặt bản cập nhật.";
+            case PackageInstaller.STATUS_FAILURE_BLOCKED:
+                return "Android đã chặn cài đặt — kiểm tra “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi thử lại.";
+            case PackageInstaller.STATUS_FAILURE_CONFLICT:
+            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
+                return "Không cài đặt được bản cập nhật (xung đột gói hoặc chữ ký khác).";
+            case PackageInstaller.STATUS_FAILURE_STORAGE:
+                return "Không đủ dung lượng để cài bản cập nhật.";
+            case PackageInstaller.STATUS_FAILURE_INVALID:
+                return "Tệp cập nhật không hợp lệ.";
+            case PackageInstaller.STATUS_FAILURE_TIMEOUT:
+                return "Cài đặt quá lâu — hãy thử lại.";
+            default:
+                String d = detail == null ? "" : detail.trim();
+                if (d.length() > 60) d = d.substring(0, 60);
+                return "Không cài đặt được bản cập nhật" + (d.isEmpty() ? "." : " (" + d + ").");
+        }
+    }
+
+    /** Android replaced the app with the update: open it again (onCreate shows the "Đã cập nhật" toast). */
+    static void onPackageReplaced(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+            if (launch == null) return;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            try {
+                ctx.startActivity(launch);
+            } catch (Exception ignored) { }
+            // Background activity starts may be blocked right after an update;
+            // retry once shortly through an alarm PendingIntent.
+            try {
+                PendingIntent pi = PendingIntent.getActivity(ctx, 7302, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+                if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 1200, pi);
+            } catch (Exception ignored) { }
+        } catch (Exception ignored) { }
     }
 
     @SuppressWarnings("deprecation")
@@ -1001,13 +1274,14 @@ public class MainActivity extends Activity {
         }
         if (pendingUpdateInstall && canInstallApk()) {
             mainHandler.postDelayed(() -> {
-                if (pendingUpdateInstall) launchUpdateInstaller();
+                if (pendingUpdateInstall) commitUpdateSession();
             }, 350);
         }
     }
 
     @Override
     protected void onDestroy() {
+        try { if (sCurrent != null && sCurrent.get() == this) sCurrent = new WeakReference<>(null); } catch (Exception ignored) { }
         try { stopNativeMic(); } catch (Exception ignored) { }
         try { removeOverlay(false); } catch (Exception ignored) { }
         try { executor.shutdownNow(); } catch (Exception ignored) { }

@@ -52,7 +52,7 @@ CONFIG_PATH = APP_HOME / "config.json"
 PS_SCRIPT = RES_ROOT / "scripts" / "now-playing.ps1"
 RECORD_SCRIPT = RES_ROOT / "scripts" / "record-loopback.ps1"
 USER_AGENT = "loi/1.0 (local now-playing lyrics app)"
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.2"
 
 HOST = os.environ.get("HOST") or "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT") or 4783)

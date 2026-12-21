@@ -1728,7 +1728,7 @@
     let text = '';
     if (st.phase === 'checking') text = 'Đang kiểm tra bản cập nhật…';
     else if (st.phase === 'downloading') text = `Đang tải bản cập nhật${info && info.latest ? ` v${info.latest}` : ''}… ${pct}%`;
-    else if (st.phase === 'installing') text = st.message || 'Đang mở trình cài đặt…';
+    else if (st.phase === 'installing') text = st.message || 'Đang cài đặt bản cập nhật…';
     else if (st.phase === 'permission') text = st.message || 'Cần bật quyền cài đặt ứng dụng không rõ nguồn gốc.';
     else if (st.phase === 'restarting') text = 'Đang khởi động lại để hoàn tất cập nhật…';
     else if (st.phase === 'error') text = st.error || 'Cập nhật thất bại.';
@@ -1753,7 +1753,7 @@
       const showInstall = available && !busyDownload;
       els.updateInstallBtn.hidden = !showInstall;
       els.updateInstallBtn.disabled = busyDownload;
-      els.updateInstallBtn.textContent = st.phase === 'installing' ? 'Mở lại trình cài đặt'
+      els.updateInstallBtn.textContent = st.phase === 'installing' ? 'Cài lại'
         : (st.phase === 'permission' ? 'Tiếp tục cài đặt'
           : (st.phase === 'error' ? 'Thử lại' : 'Cập nhật ngay'));
     }
@@ -1818,7 +1818,7 @@
       st.phase = 'installing';
       st.percent = 100;
       st.message = info.message || '';
-      toast(st.message || 'Đang mở trình cài đặt…');
+      toast(st.message || 'Đang cài đặt bản cập nhật…');
     } else if (name === 'permission') {
       st.phase = 'permission';
       st.message = info.message || '';

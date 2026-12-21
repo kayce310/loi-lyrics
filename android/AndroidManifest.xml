@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+: lets the in-app PackageInstaller session install a newer
+         version of Lời bài hát without a confirmation dialog (silent
+         self-update, like app stores). Normal permission; the system still
+         shows its own dialog wherever it does not grant the silent path. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Package visibility (Android 11+): used only to label music apps and
@@ -76,13 +81,16 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Exposes the downloaded update APK to the system package installer via
-             a temporary read grant (never to other apps). -->
-        <provider
-            android:name=".UpdateFileProvider"
-            android:authorities="app.loi.lyrics.updatefile"
-            android:exported="false"
-            android:grantUriPermissions="true" />
+        <!-- In-app self-update: receives Android's PackageInstaller session
+             results (confirmation needed / cancelled / failed) and reopens the
+             app after MY_PACKAGE_REPLACED once Android has replaced it. -->
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Lets Lời read the title/artist/artwork/play state of music apps and
              browsers that are playing on the phone (Spotify, YouTube Music,

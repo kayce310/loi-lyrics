@@ -219,11 +219,11 @@ public class LoiBridge {
             android.content.pm.PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             return String.valueOf(pi.versionName);
         } catch (Exception e) {
-            return "1.8.1";
+            return "1.8.2";
         }
     }
 
-    /** Downloads the new APK and opens the system installer (keeps data/permissions). */
+    /** Downloads the new APK and installs it through PackageInstaller (keeps data/permissions). */
     @JavascriptInterface
     public void installUpdate(final String url, final String sha256Hex) {
         activity.startUpdateInstall(url, sha256Hex);
