@@ -219,7 +219,7 @@ public class LoiBridge {
             android.content.pm.PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             return String.valueOf(pi.versionName);
         } catch (Exception e) {
-            return "1.8.0";
+            return "1.8.1";
         }
     }
 

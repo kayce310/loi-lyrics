@@ -52,7 +52,7 @@ CONFIG_PATH = APP_HOME / "config.json"
 PS_SCRIPT = RES_ROOT / "scripts" / "now-playing.ps1"
 RECORD_SCRIPT = RES_ROOT / "scripts" / "record-loopback.ps1"
 USER_AGENT = "loi/1.0 (local now-playing lyrics app)"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 
 HOST = os.environ.get("HOST") or "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT") or 4783)
@@ -832,6 +832,30 @@ def artist_sim(a, b):
     return inter / min(len(ta), len(tb))
 
 
+def artist_text_sim(a, b):
+    """Character-level closeness for alias / typo tolerance.
+
+    Mirrors ``artistNameSim`` in ``android/web/android.js``: compact normalized
+    names that are identical or contain one another (>=3 chars) are close,
+    otherwise the normalized Levenshtein ratio is returned.
+    """
+    ca = norm(a).replace(" ", "")
+    cb = norm(b).replace(" ", "")
+    if not ca or not cb:
+        return 0.0
+    if ca == cb:
+        return 1.0
+    if min(len(ca), len(cb)) >= 3 and (ca in cb or cb in ca):
+        return 0.9
+    prev = list(range(len(cb) + 1))
+    for i, x in enumerate(ca, 1):
+        cur = [i]
+        for j, y in enumerate(cb, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return 1.0 - prev[-1] / max(len(ca), len(cb))
+
+
 def title_core(title, artist):
     """Title tokens with the artist name removed.
 
@@ -1127,6 +1151,15 @@ def score_item(item, artist, title, duration):
     return score
 
 
+def _meaningful_token_count(text):
+    """Distinctive title words (ignoring length-1/noise words and decorations)."""
+    n = 0
+    for tok in norm(text).split():
+        if len(tok) > 1 and not tok.isdigit() and tok not in GENERIC_TITLE_WORDS:
+            n += 1
+    return n
+
+
 def artist_state(artist, item):
     """'match' / 'mismatch' / 'unknown' for the queried artist vs the entry."""
     a_query = norm(artist)
@@ -1136,7 +1169,7 @@ def artist_state(artist, item):
     return ("match" if a_sim >= 0.6 else "mismatch"), a_sim
 
 
-def verify_match(item, artist, title, duration):
+def verify_match(item, artist, title, duration, allow_remote_artist=False):
     """Automatic confirmation: are these lyrics really for this track?
 
     Returns (confidence, extra_metadata) when confirmed, None otherwise.
@@ -1156,6 +1189,17 @@ def verify_match(item, artist, title, duration):
     exact, jacc, contain = info["exact"], info["jacc"], info["contain"]
 
     state, _ = artist_state(artist, item)
+    if state == "mismatch" and artist_text_sim(artist, item.get("artistName")) < 0.7 and not allow_remote_artist:
+        # Same-title songs by unrelated artists are common ("Supercar" alone
+        # has 20+ LRCLIB entries by different acts). A name mismatch is only
+        # tolerated for typos / aliases — or when rank_candidates() has
+        # confirmed this act dominates LRCLIB's results for the title.
+        return None
+    if state == "unknown" and _meaningful_token_count(title) < 2 and not allow_remote_artist:
+        # With no artist at all, a one-word title ("Supercar", "Attention")
+        # plus a similar duration is too ambiguous to pick between unrelated
+        # artists' songs; only distinctive multi-word titles are safe.
+        return None
     synced = bool(item.get("syncedLyrics"))
     instrumental = bool(item.get("instrumental"))
     item_dur = float(item.get("duration") or 0)
@@ -1186,6 +1230,36 @@ def verify_match(item, artist, title, duration):
     }
 
 
+def _dominant_title_artist(results, title):
+    """Normalized artist that clearly dominates strict title matches in results.
+
+    LRCLIB results for a unique title mostly point at one act (e.g. 10 of 13
+    entries for a Thai soundtrack song are by the same singer), while a heavily
+    reused title ("Supercar") is split between many unrelated artists. Returns
+    the dominant artist when one act holds a strict majority (>= 2 entries), or
+    when there is exactly one strict-title result; otherwise "".
+    """
+    counts = {}
+    total = 0
+    for item in results or []:
+        if not isinstance(item, dict):
+            continue
+        info = _title_match_info(item.get("trackName"), item.get("artistName"), title, "")
+        if not info or not _title_acceptable(info, False, strict=True):
+            continue
+        a = norm(item.get("artistName"))
+        if not a:
+            continue
+        counts[a] = counts.get(a, 0) + 1
+        total += 1
+    if not counts:
+        return ""
+    top = max(counts, key=lambda k: (counts[k], k))
+    if total == 1 or (counts[top] >= 2 and counts[top] * 2 > total):
+        return top
+    return ""
+
+
 def rank_candidates(results, artist, title, duration, album=""):
     """Every verified entry for one reading, sorted best-first.
 
@@ -1204,11 +1278,13 @@ def rank_candidates(results, artist, title, duration, album=""):
     clean_t = norm(clean_query_title(title) or title)
     q_album = norm(album)
 
+    dominant_artist = _dominant_title_artist(results, title)
     prelim = []
     for item in results or []:
         if not isinstance(item, dict):
             continue
-        verdict = verify_match(item, artist, title, duration)
+        remote_ok = bool(dominant_artist) and norm(item.get("artistName")) == dominant_artist
+        verdict = verify_match(item, artist, title, duration, allow_remote_artist=remote_ok)
         if not verdict:
             continue
         base = score_item(item, artist, title, duration)
@@ -1524,6 +1600,14 @@ def lyrics_candidates(artist, title):
                         add(other, song)
             for a2, s2 in [(p, q) for p in parts for q in parts if p != q]:
                 add(a2, s2)
+        elif len(song_parts) >= 2:
+            # Fan channels often repeat their own name in the title
+            # ("Artist - Song | Lyrics | Fan Channel"). Keep the channel-anchored
+            # readings first, then also try the other parts with each other.
+            for i, p in enumerate(song_parts):
+                for j, q in enumerate(song_parts):
+                    if i != j:
+                        add(p, q)
         return pairs
 
     # Unknown roles.

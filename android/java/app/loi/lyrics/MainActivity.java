@@ -570,7 +570,7 @@ public class MainActivity extends Activity {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "loi-android/1.8.0");
+                conn.setRequestProperty("User-Agent", "loi-android/1.8.1");
                 conn.setRequestProperty("Accept", "application/octet-stream");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {

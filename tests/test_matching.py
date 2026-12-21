@@ -77,20 +77,58 @@ class ScoringTests(unittest.TestCase):
         self.assertIsNotNone(server.score_item(right, "Hngle", "Tìm em ft. Bảo Anh", 272))
 
     def test_artist_mismatch_needs_near_exact_duration_and_synced(self):
-        other = {"id": 1, "trackName": "Waiting for You", "artistName": "Someone Else", "duration": 232,
+        # A typo / alias of the artist name is the only kind of mismatch tolerated.
+        other = {"id": 1, "trackName": "Waiting for You", "artistName": "Charli Puth", "duration": 232,
                  "syncedLyrics": "[00:01.00] x"}
-        # 8 seconds off: rejected when the artist is a different one
-        self.assertIsNone(server.verify_match(other, "MONSTAR", "Waiting For You", 240))
+        self.assertEqual(server.artist_state("Charlie Puth", other)[0], "mismatch")
+        # 8 seconds off: rejected when the artist name is not an exact match
+        self.assertIsNone(server.verify_match(other, "Charlie Puth", "Waiting For You", 240))
         # 1 second off + synced -> accepted, but only as medium confidence
-        verdict = server.verify_match(other, "MONSTAR", "Waiting For You", 233)
+        verdict = server.verify_match(other, "Charlie Puth", "Waiting For You", 233)
         self.assertIsNotNone(verdict)
         self.assertEqual(verdict[0], "medium")
-        # plain lyrics (no timestamps) from a different artist are never trusted
+        # plain lyrics (no timestamps) from a close artist name are never trusted
         plain_other = dict(other, syncedLyrics=None, plainLyrics="some words")
-        self.assertIsNone(server.verify_match(plain_other, "MONSTAR", "Waiting For You", 233))
+        self.assertIsNone(server.verify_match(plain_other, "Charlie Puth", "Waiting For You", 233))
         # unknown artist: 8s off is too far even with synced lyrics; 2s off is fine
         self.assertIsNone(server.verify_match(other, "", "Waiting For You", 240))
         self.assertIsNotNone(server.verify_match(other, "", "Waiting For You", 234))
+
+    def test_unrelated_artist_with_same_title_and_duration_is_rejected(self):
+        # LRCLIB has 20+ songs called "Supercar" by different artists; a fan
+        # channel cover or another artist's track must never borrow the lyrics
+        # of Sơn Tùng M-TP's SUPERCAR just because title + duration line up.
+        not_good = {"id": 1, "trackName": "Supercar", "artistName": "Not Good", "duration": 160.0,
+                    "syncedLyrics": "[00:01.00] x"}
+        androp = {"id": 2, "trackName": "SuperCar", "artistName": "androp", "duration": 204.0,
+                  "syncedLyrics": "[00:01.00] x"}
+        sontung = {"id": 3, "trackName": "SUPERCAR", "artistName": "Sơn Tùng M-TP", "duration": 154.0,
+                   "syncedLyrics": "[00:01.00] x"}
+        # YouTube lyric video on a fan channel (161s) used to pick "Supercar / Not Good" (160s)
+        self.assertIsNone(server.verify_match(not_good, "1 ngày 1 vibe", "Supercar", 161))
+        # Vietnamese cover video (204s) used to pick "SuperCar / androp" (204s)
+        self.assertIsNone(server.verify_match(androp, "KHÔI NGUYÊN", "SUPERCAR (LỜI VIỆT)", 204))
+        # Another artist's "Supercar" at 154s must not borrow Sơn Tùng M-TP's lyrics
+        self.assertIsNone(server.verify_match(sontung, "Khánh", "Supercar", 154))
+        self.assertEqual(server.rank_candidates([not_good, androp], "1 ngày 1 vibe", "Supercar", 161, ""), [])
+        # The real track still verifies and ranks first
+        verdict = server.verify_match(sontung, "Sơn Tùng M-TP", "SUPERCAR", 154)
+        self.assertIsNotNone(verdict)
+        self.assertEqual(verdict[0], "high")
+        ranked = server.rank_candidates([not_good, androp, sontung], "Sơn Tùng M-TP", "SUPERCAR", 154, "")
+        self.assertEqual([r["id"] for r in ranked], [3])
+        # The fan-channel lyric video resolves to the real Sơn Tùng M-TP entry
+        ranked2 = server.rank_candidates([not_good, androp, sontung], "Sơn Tùng M-TP", "Supercar", 161, "")
+        self.assertEqual([r["id"] for r in ranked2], [3])
+
+    def test_artist_text_similarity_only_accepts_typos_or_aliases(self):
+        self.assertGreaterEqual(server.artist_text_sim("Charlie Puth", "Charli Puth"), 0.8)
+        self.assertGreaterEqual(server.artist_text_sim("Sơn Tùng M-TP", "M-TP"), 0.9)
+        self.assertLess(server.artist_text_sim("Sơn Tùng M-TP", "Not Good"), 0.5)
+        self.assertLess(server.artist_text_sim("1 ngày 1 vibe", "Not Good"), 0.5)
+        self.assertLess(server.artist_text_sim("KHÔI NGUYÊN", "androp"), 0.5)
+        self.assertLess(server.artist_text_sim("Sơn Tùng M-TP", "HEIZE"), 0.5)
+        self.assertLess(server.artist_text_sim("MONSTAR", "Someone Else"), 0.5)
 
     def test_same_artist_needs_no_tight_duration(self):
         same = {"trackName": "Waiting for You", "artistName": "MONSTAR", "duration": 250,
@@ -715,6 +753,53 @@ class GeneralMatchingInvariantTests(unittest.TestCase):
         # The "Artist x Artist" part is still recognised as the artist.
         cands2 = server.lyrics_candidates("B Ray", "Ex's Hate Me - B Ray x Masew (Ft AMEE) | Official MV")
         self.assertEqual(cands2[0], ("B Ray x Masew (Ft AMEE)", "Ex's Hate Me"))
+
+    def test_fan_channel_repeated_in_title_still_tries_artist_song_parts(self):
+        cands = server.lyrics_candidates(
+            "1 ngày 1 vibe", "Sơn Tùng M-TP - Supercar | Lyrics Video | Vietsub | 1 ngày 1 vibe")
+        self.assertIn(("Sơn Tùng M-TP", "Supercar"), cands)
+        # channel-anchored readings stay first
+        self.assertEqual(cands[0], ("1 ngày 1 vibe", "Sơn Tùng M-TP"))
+
+    def test_unknown_artist_single_word_title_is_not_guessed_from_duration(self):
+        not_good = {"id": 13010647, "trackName": "Supercar", "artistName": "Not Good",
+                    "duration": 160.0, "syncedLyrics": "[00:01.00] x"}
+        self.assertIsNone(server.verify_match(not_good, "", "Supercar", 161))
+        # (rank_candidates only relaxes this when LRCLIB's results show a clear
+        # dominant artist for the title; see the consensus test below.)
+        # a distinctive multi-word title can still match without an artist name
+        multi = {"id": 2, "trackName": "What is Love?", "artistName": "TWICE",
+                 "duration": 208.0, "syncedLyrics": "[00:01.00] x"}
+        verdict = server.verify_match(multi, "", "What is Love?", 208)
+        self.assertIsNotNone(verdict)
+        self.assertEqual(verdict[0], "medium")
+
+    def test_remote_artist_tolerated_only_when_title_has_a_clear_dominant_artist(self):
+        def ent(i, title, artist, dur, sync=True):
+            return {"id": i, "trackName": title, "artistName": artist, "duration": dur,
+                    "syncedLyrics": "[00:01.00] x" if sync else None}
+
+        # Thai OST case: the channel "ซัน" is not the singer, but 4 of the 5
+        # strict-title entries are by NONT TANONT -> the original song is safe.
+        thai = [ent(1, "รักแรก (First Love)", "NONT TANONT", 267.0),
+                ent(2, "รักแรก (First Love)", "nont tanont", 266.0),
+                ent(3, "รักแรก (First Love)", "NONT TANONT", 267.0),
+                ent(4, "รักแรก (First Love)", "NONT TANONT", 266.0),
+                ent(5, "รักแรก (First Love) (หลิน Version)", "Film Rachanun", 257.0, sync=False)]
+        self.assertEqual(server._dominant_title_artist(thai, "รักแรก (First Love)"), "nont tanont")
+        ranked = server.rank_candidates(thai, "ซัน", "รักแรก (First Love)", 267, "")
+        self.assertEqual({r["artistName"] for r in ranked}, {"NONT TANONT", "nont tanont"})
+        self.assertTrue(all(r["id"] != 5 for r in ranked))
+        # Ambiguous title ("Supercar"): unrelated artists with matching duration
+        # must not be accepted even when one of them happens to fit the duration.
+        amb = [ent(11, "Supercar", "Not Good", 154.0),
+               ent(12, "Supercar", "androp", 154.0),
+               ent(13, "Supercar", "HEIZE", 154.0)]
+        self.assertEqual(server._dominant_title_artist(amb, "Supercar"), "")
+        self.assertEqual(server.rank_candidates(amb, "Khánh", "Supercar", 154, ""), [])
+        # Direct verify_match stays strict unless the caller allows the dominant remote artist.
+        self.assertIsNone(server.verify_match(amb[0], "Khánh", "Supercar", 154))
+        self.assertIsNotNone(server.verify_match(amb[0], "Khánh", "Supercar", 154, allow_remote_artist=True))
 
     def test_speed_and_sped_up_are_remix_variants(self):
         self.assertIn("remix", server.variant_tags({"trackName": "QUÊN ĐẶT TÊN (SPEED BY BBEATZ FT HOLMI) - PHẠM NGUYÊN NGỌC"}))

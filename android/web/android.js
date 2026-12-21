@@ -178,6 +178,27 @@
     return inter / Math.min(ta.length, tb.length);
   }
 
+  // Character-level closeness for alias / typo tolerance (mirrors
+  // artist_text_sim in server.py): identical or containing compact names are
+  // close, otherwise a normalized Levenshtein ratio.
+  function artistNameSim(a, b) {
+    const ca = norm(a).replace(/ /g, '');
+    const cb = norm(b).replace(/ /g, '');
+    if (!ca || !cb) return 0;
+    if (ca === cb) return 1;
+    if (Math.min(ca.length, cb.length) >= 3 && (ca.indexOf(cb) !== -1 || cb.indexOf(ca) !== -1)) return 0.9;
+    let prev = new Array(cb.length + 1);
+    for (let j = 0; j <= cb.length; j++) prev[j] = j;
+    for (let i = 1; i <= ca.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= cb.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca[i - 1] === cb[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return 1 - prev[cb.length] / Math.max(ca.length, cb.length);
+  }
+
   function titleCore(title, artist) {
     const tt = uniq(tokenList(title));
     const artistTokens = new Set(tokenList(artist));
@@ -391,12 +412,21 @@
     return jacc >= 0.55 || (contain >= 0.9 && Math.min.apply(null, cmp.itVariants.map((v) => v.length)) >= 2);
   }
 
-  function verifyMatch(item, artist, title, duration) {
+  function verifyMatch(item, artist, title, duration, allowRemoteArtist) {
     const cmp = compareTitles(item.trackName, item.artistName, title, artist);
     if (!cmp.itVariants.length || !cmp.ntVariants.length) return null;
     const aQuery = norm(artist);
     const aSim = aQuery ? artistSim(aQuery, norm(item.artistName)) : 0;
     const state = !aQuery ? 'unknown' : (aSim >= 0.6 ? 'match' : 'mismatch');
+    // Same-title songs by unrelated artists are common ("Supercar" alone has
+    // 20+ LRCLIB entries by different acts). A name mismatch is only tolerated
+    // for typos / aliases — or when rankCandidates() has confirmed this act
+    // dominates LRCLIB's results for the title.
+    if (state === 'mismatch' && artistNameSim(artist, item.artistName) < 0.7 && !allowRemoteArtist) return null;
+    // With no artist at all, a one-word title ("Supercar", "Attention") plus a
+    // similar duration is too ambiguous to pick between unrelated artists'
+    // songs; only distinctive multi-word titles are safe.
+    if (state === 'unknown' && meaningfulTokenCount(title) < 2 && !allowRemoteArtist) return null;
     const synced = !!item.syncedLyrics;
     const instrumental = !!item.instrumental;
     const itemDur = Number(item.duration) || 0;
@@ -440,6 +470,32 @@
     return score;
   }
 
+  // Normalized artist that clearly dominates strict title matches in a result
+  // list (mirrors _dominant_title_artist in server.py): a unique title points
+  // mostly at one act, a heavily reused title ("Supercar") is split between
+  // unrelated artists. Returns "" when there is no strict majority.
+  function dominantTitleArtistJS(results, title) {
+    const counts = new Map();
+    let total = 0;
+    for (const item of results || []) {
+      if (!item || typeof item !== 'object') continue;
+      const cmp = compareTitles(item.trackName, item.artistName, title, '');
+      if (!cmp.itVariants.length || !cmp.ntVariants.length) continue;
+      if (!titleAcceptable(cmp, false, true)) continue;
+      const a = norm(item.artistName);
+      if (!a) continue;
+      counts.set(a, (counts.get(a) || 0) + 1);
+      total += 1;
+    }
+    if (!counts.size) return '';
+    let top = '', topN = 0;
+    for (const [k, n] of counts) {
+      if (n > topN || (n === topN && k > top)) { top = k; topN = n; }
+    }
+    if (total === 1 || (topN >= 2 && topN * 2 > total)) return top;
+    return '';
+  }
+
   function rankCandidates(results, artist, title, duration, album) {
     const dur = Number(duration) || 0;
     const queryTags = variantTags({ trackName: title, albumName: album || '' });
@@ -447,10 +503,12 @@
     const tightLimit = liveQuery ? Math.max(10, 0.04 * dur) : Math.max(4, 0.02 * dur);
     const cleanT = norm(cleanQueryTitle(title) || title);
     const qAlbum = norm(album || '');
+    const dominantArtist = dominantTitleArtistJS(results, title);
     const prelim = [];
     (results || []).forEach((item) => {
       if (!item || typeof item !== 'object') return;
-      const verdict = verifyMatch(item, artist, title, duration);
+      const remoteOk = !!dominantArtist && norm(item.artistName) === dominantArtist;
+      const verdict = verifyMatch(item, artist, title, duration, remoteOk);
       if (!verdict) return;
       const base = scoreItem(item, artist, title, duration);
       if (base == null) return;
@@ -717,6 +775,15 @@
       }
       if (!artistFromChannel) {
         for (const p of parts) for (const q of parts) if (p !== q) add(p, q);
+      } else if (songParts.length >= 2) {
+        // Fan channels often repeat their own name in the title
+        // ("Artist - Song | Lyrics | Fan Channel"). Keep the channel-anchored
+        // readings first, then also try the other parts with each other.
+        for (let i = 0; i < songParts.length; i++) {
+          for (let j = 0; j < songParts.length; j++) {
+            if (i !== j) add(songParts[i], songParts[j]);
+          }
+        }
       }
       return pairs.slice(0, 10);
     }
@@ -945,6 +1012,14 @@
     return false;
   }
 
+  function meaningfulTokenCount(text) {
+    let n = 0;
+    for (const tok of tokenList(text)) {
+      if (tok.length > 1 && !/^\d+$/.test(tok) && !GENERIC_TITLE_WORDS.has(tok)) n++;
+    }
+    return n;
+  }
+
   function splitTitleChunks(text) {
     return String(text || '')
       .split(/\s*(?:\||｜|•|·|\/\/|\/|–|—|\s-\s|:\s|;|\n)\s*/)
@@ -1148,7 +1223,7 @@
   }
 
   function appVersion() {
-    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.0'); } catch (e) { return '1.8.0'; }
+    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.1'); } catch (e) { return '1.8.1'; }
   }
 
   function makeStatus() {
