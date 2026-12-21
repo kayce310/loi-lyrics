@@ -126,6 +126,14 @@
     </section>
   </main>
 
+  <div class="update-banner" id="updateBanner" hidden>
+    <span class="update-banner-text" id="updateBannerText"></span>
+    <span class="update-banner-actions">
+      <button id="updateBannerInstall" class="chip-btn chip-primary" type="button">Cập nhật ngay</button>
+      <button id="updateBannerDismiss" class="icon-btn" type="button" aria-label="Để sau" title="Để sau">✕</button>
+    </span>
+  </div>
+
   <div class="search-overlay" id="searchOverlay" hidden>
     <div class="search-box" role="dialog" aria-modal="true" aria-label="Tìm bài hát">
       <form id="searchForm" class="search-form">
@@ -230,6 +238,27 @@
               </div>
             </li>
           </ol>
+        </section>
+
+        <section class="settings-section" id="updateSection">
+          <div class="settings-sec-head">
+            <span class="settings-icon">⬆️</span>
+            <div>
+              <h3>Cập nhật ứng dụng <span class="sec-note" id="appVersionNote"></span></h3>
+              <p>Tự kiểm tra bản mới trên GitHub Releases và cập nhật ngay trong app — giữ nguyên dữ liệu, kho lời và các quyền đã cấp.</p>
+            </div>
+          </div>
+          <div class="connect-box update-box">
+            <span class="connect-sub" id="updateStatusText">Kiểm tra bản mới trên GitHub Releases.</span>
+            <div class="update-progress" id="updateProgressWrap" hidden>
+              <div class="progress-bar"><div class="progress-fill" id="updateProgressFill"></div></div>
+              <span id="updateProgressLabel">0%</span>
+            </div>
+            <div class="connect-actions">
+              <button id="updateCheckBtn" class="chip-btn" type="button">Kiểm tra cập nhật</button>
+              <button id="updateInstallBtn" class="chip-btn chip-primary" type="button" hidden>Cập nhật ngay</button>
+            </div>
+          </div>
         </section>
 
         <section class="settings-section" data-platform="desktop">

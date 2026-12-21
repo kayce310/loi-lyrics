@@ -211,4 +211,21 @@ public class LoiBridge {
     public String supportedMusicApps() {
         return MediaSessionService.supportedAppsJson(activity);
     }
+
+    /** Current app versionName, used by the in-app self-update check. */
+    @JavascriptInterface
+    public String appVersion() {
+        try {
+            android.content.pm.PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            return String.valueOf(pi.versionName);
+        } catch (Exception e) {
+            return "1.8.0";
+        }
+    }
+
+    /** Downloads the new APK and opens the system installer (keeps data/permissions). */
+    @JavascriptInterface
+    public void installUpdate(final String url, final String sha256Hex) {
+        activity.startUpdateInstall(url, sha256Hex);
+    }
 }

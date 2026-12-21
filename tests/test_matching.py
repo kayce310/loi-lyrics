@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -659,6 +660,140 @@ class VersionSelectionTests(unittest.TestCase):
         finally:
             server._lyrics_mem, server._disk_cache = old_mem, old_disk
             server.save_disk_cache, server.find_best_item = old_save, old_find
+
+
+class GeneralMatchingInvariantTests(unittest.TestCase):
+    """Regression guards for general title/artist/duration trust rules."""
+
+    def test_candidate_with_extra_meaningful_words_is_rejected(self):
+        acoustic = {"id": 24239692, "trackName": "có cơn đau quên đặt tên (Acoustic Version)",
+                    "artistName": "Phạm Nguyên Ngọc", "duration": 268.0,
+                    "syncedLyrics": "[00:01.00] x"}
+        self.assertIsNone(server.verify_match(acoustic, "Phạm Nguyên Ngọc", "Quên Đặt Tên", 335))
+        self.assertIsNone(server.score_item(acoustic, "Phạm Nguyên Ngọc", "Quên Đặt Tên", 335))
+        official = {"id": 15420050, "trackName": "Quên Đặt Tên", "artistName": "Phạm Nguyên Ngọc",
+                    "duration": 335.0, "syncedLyrics": "[00:01.00] x"}
+        verdict = server.verify_match(official, "Phạm Nguyên Ngọc", "Quên Đặt Tên", 334)
+        self.assertIsNotNone(verdict)
+        self.assertEqual(verdict[0], "high")
+
+    def test_noisy_fallback_rejects_short_coincidental_title_without_artist_match(self):
+        # "Zihan_Jin — NAME 'SAY MY NAME' ..." must not become "Say My Name / ATEEZ".
+        ateez = {"id": 7397114, "trackName": "Say My Name", "artistName": "ATEEZ",
+                 "duration": 246.0, "syncedLyrics": "[00:01.00] x"}
+        long_item = {"id": 1, "trackName": "Anh Chưa Thương Em Đến Vậy Đâu", "artistName": "Myra Trần",
+                     "duration": 270.0, "syncedLyrics": "[00:01.00] x"}
+
+        def fake_search(params):
+            q = (params.get("track_name") or params.get("q") or "").lower()
+            if "say my name" in q:
+                return [dict(ateez)]
+            if "anh chua thuong em" in q or "anh chưa thương em" in q:
+                return [dict(long_item)]
+            return []
+
+        with mock.patch.object(server, "lrclib_search_params", fake_search):
+            # Short 3-word phrase + unrelated artist -> rejected
+            self.assertIsNone(server.find_from_noisy_title("Zihan_Jin", "NAME 'SAY MY NAME' (闪耀之名)  M/V", 244))
+            # Same phrase, but the artist really is ATEEZ -> accepted
+            same_artist = server.find_from_noisy_title("ATEEZ", "NAME 'SAY MY NAME' (闪耀之名)  M/V", 244)
+            self.assertIsNotNone(same_artist)
+            self.assertEqual(same_artist.get("id"), 7397114)
+            # A distinctive multi-word title inside a long upload title still matches
+            # even when the channel is not the artist.
+            long_hit = server.find_from_noisy_title(
+                "TPT Music For Life",
+                "Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em...", 596)
+            self.assertIsNotNone(long_hit)
+            self.assertEqual(long_hit.get("id"), 1)
+
+    def test_fan_channel_with_long_title_part_does_not_hijack_artist(self):
+        self.assertEqual(server._channel_part_sim("Gumball thích nhạc", "Quên Đặt Tên - Phạm Nguyên Ngọc ( Lyrics )"), 0.0)
+        self.assertEqual(server._channel_part_sim("BBeatz", "QUEN DAT TEN (SPEED BY BBEATZ FT HOLMI)"), 0.0)
+        cands = server.lyrics_candidates("Gumball thích nhạc", "Quên Đặt Tên - Phạm Nguyên Ngọc ( Lyrics )")
+        self.assertIn(("Phạm Nguyên Ngọc", "Quên Đặt Tên"), cands)
+        # The "Artist x Artist" part is still recognised as the artist.
+        cands2 = server.lyrics_candidates("B Ray", "Ex's Hate Me - B Ray x Masew (Ft AMEE) | Official MV")
+        self.assertEqual(cands2[0], ("B Ray x Masew (Ft AMEE)", "Ex's Hate Me"))
+
+    def test_speed_and_sped_up_are_remix_variants(self):
+        self.assertIn("remix", server.variant_tags({"trackName": "QUÊN ĐẶT TÊN (SPEED BY BBEATZ FT HOLMI) - PHẠM NGUYÊN NGỌC"}))
+        self.assertIn("remix", server.variant_tags({"trackName": "attention [ sped up ] lyrics"}))
+        self.assertIn("live", server.variant_tags({"trackName": "Hate That I Made You Love Me (Live From The Tour)"}))
+
+    def test_duration_mismatch_marks_sync_unreliable_for_all_tracks(self):
+        meta = server.live_metadata(False, False, 335.0, 272)
+        self.assertFalse(meta["syncReliable"])
+        self.assertEqual(meta["durationDiff"], 63.0)
+        self.assertFalse(meta["live"])
+        self.assertTrue(server.live_metadata(False, False, 335.0, 334)["syncReliable"])
+        self.assertTrue(server.live_metadata(False, False, 200.0, 208.0)["syncReliable"])  # inside 8s floor
+        self.assertFalse(server.live_metadata(False, False, 207.464, 175)["syncReliable"])
+
+    def test_low_quality_warning_only_for_genuinely_poor_lyrics(self):
+        # "A Sky Full of Stars": one long instrumental break, but lines cover 88%.
+        self.assertFalse(server.is_low_trust_quality({"hasSynced": True, "coverage": 0.877, "longGaps": 2, "score": 2.944}))
+        self.assertTrue(server.is_low_trust_quality({"hasSynced": True, "coverage": 0.55, "longGaps": 0, "score": 4.0}))
+        self.assertTrue(server.is_low_trust_quality({"hasSynced": True, "coverage": 0.7, "longGaps": 2, "score": 2.0}))
+        self.assertFalse(server.is_low_trust_quality({"hasSynced": False, "coverage": 0.2, "longGaps": 5, "score": 0.0}))
+
+    def test_swapped_reading_is_decided_by_corroboration_on_close_scores(self):
+        conv = {"id": 5851499, "trackName": "Attention", "artistName": "Charlie Puth", "duration": 206.0,
+                "syncedLyrics": "[00:01.00] x"}
+        swap = {"id": 26696151, "trackName": "Charlie Puth", "artistName": "Attention", "duration": 207.464,
+                "syncedLyrics": "[00:01.00] x"}
+        swap_score = [12.68]
+
+        def fake_find(cand_artist, cand_title, album, duration, search_cache=None, pool=None, reading=None):
+            a, t = server.norm(cand_artist), server.norm(cand_title)
+            if a == "charlie puth" and t.startswith("attention"):
+                if pool is not None:
+                    for i in range(20):
+                        pool.append((reading, dict(conv, id=5851499 + i)))
+                return dict(conv), 10.98
+            if a.startswith("attention") and t == "charlie puth":
+                if pool is not None:
+                    pool.append((reading, dict(swap)))
+                    pool.append((reading, dict(swap, id=42679150)))
+                return dict(swap), swap_score[0]
+            return None, 0.0
+
+        with mock.patch.object(server, "find_lrclib_item", fake_find):
+            # Reversed reading scores higher (+1.5) but has only 2 entries vs 20 -> real wins.
+            best, _ = server.find_best_item("speedcore", "charlie puth - attention [ sped up ] lyrics", "", 175)
+            self.assertEqual(best["id"], 5851499)
+            self.assertEqual(best["trackName"], "Attention")
+            # A clearly better reversed reading (+2.7) still wins regardless of support.
+            swap_score[0] = 13.9
+            best2, _ = server.find_best_item("speedcore", "charlie puth - attention [ sped up ] lyrics", "", 175)
+            self.assertEqual(best2["id"], 26696151)
+
+    def test_reversed_reading_with_more_corroboration_beats_single_swapped_upload(self):
+        # "Song | Artist" title on the generic YouTube channel: the first reading
+        # matches one odd LRCLIB upload whose title/artist fields are swapped;
+        # the reversed reading is backed by 13 real entries at the same score.
+        odd = {"id": 40617343, "trackName": "Sơn Tùng M-TP", "artistName": "Chúng Ta Của Hiện Tại",
+               "duration": 302.0, "syncedLyrics": "[00:01.00] x"}
+        real = {"id": 41504671, "trackName": "Chúng Ta Của Hiện Tại", "artistName": "Sơn Tùng M-TP",
+                "duration": 302.0, "syncedLyrics": "[00:01.00] x"}
+
+        def fake_find(cand_artist, cand_title, album, duration, search_cache=None, pool=None, reading=None):
+            a, t = server.norm(cand_artist), server.norm(cand_title)
+            if a == "chung ta cua hien tai" and t == "son tung m tp":
+                if pool is not None:
+                    pool.append((reading, dict(odd)))
+                return dict(odd), 14.99
+            if a == "son tung m tp" and t == "chung ta cua hien tai":
+                if pool is not None:
+                    for i in range(13):
+                        pool.append((reading, dict(real, id=41504671 + i)))
+                return dict(real), 14.99
+            return None, 0.0
+
+        with mock.patch.object(server, "find_lrclib_item", fake_find):
+            best, _ = server.find_best_item("YouTube", "Chúng Ta Của Hiện Tại | Sơn Tùng M-TP | Official MV 4K", "", 302)
+        self.assertEqual(best["id"], 41504671)
+        self.assertEqual(best["artistName"], "Sơn Tùng M-TP")
 
 
 if __name__ == "__main__":

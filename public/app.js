@@ -95,6 +95,17 @@
     searchForm: $('searchForm'),
     searchInput: $('searchInput'),
     searchResults: $('searchResults'),
+    updateBanner: $('updateBanner'),
+    updateBannerText: $('updateBannerText'),
+    updateBannerInstall: $('updateBannerInstall'),
+    updateBannerDismiss: $('updateBannerDismiss'),
+    appVersionNote: $('appVersionNote'),
+    updateStatusText: $('updateStatusText'),
+    updateProgressWrap: $('updateProgressWrap'),
+    updateProgressFill: $('updateProgressFill'),
+    updateProgressLabel: $('updateProgressLabel'),
+    updateCheckBtn: $('updateCheckBtn'),
+    updateInstallBtn: $('updateInstallBtn'),
     toast: $('toast'),
   };
 
@@ -103,6 +114,7 @@
     recent: 'loi.recent',
     offsets: 'loi.offsets',
     versionPicks: 'loi.versionPicks',
+    updateDismissed: 'loi.updateDismissed',
   };
 
   const state = {
@@ -135,6 +147,7 @@
     segmentLoading: false,// true while the next playlist segment's lyrics are loading
     deleteArmed: false,   // two-step confirm for deleting own lyrics
     deleteTimer: null,
+    update: { info: null, phase: 'idle', percent: 0, error: '', message: '', lastCheck: 0 },
   };
 
   // Android app (WebView + native bridge): the native layer exposes
@@ -307,6 +320,7 @@
       syncSourceOptions();
       if (!els.settingsOverlay.hidden) updateAndroidSettings(state.status);
       maybeRefreshIdle(prev);
+      updateUI();
     } catch { /* server hiccup - keep going */ }
   }
 
@@ -569,6 +583,7 @@
         }
         const c = data.config;
         const st = data.status || {};
+        state.status = Object.assign({}, state.status || {}, st);
         els.setAuddToken.value = (c.audd && c.audd.apiToken) || '';
         els.setSpotifyId.value = (c.spotify && c.spotify.clientId) || '';
         els.setLastfmKey.value = (c.lastfm && c.lastfm.apiKey) || '';
@@ -580,6 +595,8 @@
           els.configPathHint.title = data.configPath;
         }
         updateAndroidSettings(st);
+        updateUI();
+        checkForUpdates(false);
         const connected = !!st.spotifyConnected;
         els.spotifyConnectedBox.hidden = !connected;
         els.spotifySteps.hidden = connected;
@@ -1225,13 +1242,21 @@
     els.liveNoticeText.textContent = '';
     els.liveNoticeActions.innerHTML = '';
     const findOther = () => openSearch(state.track ? `${state.track.title} ${state.track.artist}`.trim() : '');
+    const versions = Array.isArray(data.versions) ? data.versions : [];
+    const hasVersions = versions.length >= 2;
     if (mode === 'plain') {
-      els.liveNoticeText.textContent = `🎤 Bản live khác bản thu${diffSec ? ` (~${diffSec}s)` : ''} nên lời không đồng bộ theo nhịp — đang hiện lời không tô sáng.`;
+      els.liveNoticeText.textContent = data.live
+        ? `🎤 Bản live khác bản thu${diffSec ? ` (~${diffSec}s)` : ''} nên lời không đồng bộ theo nhịp — đang hiện lời không tô sáng.`
+        : `⏱️ Bản lời lệch thời lượng${diffSec ? ` ~${diffSec}s` : ''} so với bản đang phát nên có thể không khớp nhịp — đang hiện lời không tô sáng.`;
       addNoticeButton('Vẫn bật đồng bộ', () => { state.syncMode = 'sync'; renderLyrics(); });
+      if (hasVersions) addNoticeButton('Đổi bản lời', openVersionPicker);
       addNoticeButton('Tìm bản khác', findOther);
     } else if (mode === 'sync') {
-      els.liveNoticeText.textContent = '🎤 Đang đồng bộ theo bản thu — bản live thường biến tấu nên có thể lệch nhịp. Bấm vào câu đang hát để khớp lại từ câu đó.';
+      els.liveNoticeText.textContent = data.live
+        ? '🎤 Đang đồng bộ theo bản thu — bản live thường biến tấu nên có thể lệch nhịp. Bấm vào câu đang hát để khớp lại từ câu đó.'
+        : `⏱️ Đang đồng bộ theo bản lời — thời lượng lệch${diffSec ? ` ~${diffSec}s` : ''} nên có thể lệch nhịp. Bấm vào câu đang hát để khớp lại từ câu đó.`;
       addNoticeButton('Tắt đồng bộ', () => { state.syncMode = 'plain'; renderLyrics(); });
+      if (hasVersions) addNoticeButton('Đổi bản lời', openVersionPicker);
       addNoticeButton('Tìm bản khác', findOther);
     } else if (mode === 'live-ok') {
       els.liveNoticeText.textContent = '🎤 Đã khớp đúng bản live — lời đồng bộ theo chính bản thu live này.';
@@ -1241,8 +1266,7 @@
       els.liveNoticeText.textContent = `📺 Video danh sách nhạc (${pl.total || 0} bài) — đang ở phân đoạn ${(pl.index || 0) + 1}/${pl.total || 0}: “${song || pl.label || ''}” · ${fmtTime(pl.start || 0)}–${fmtTime(pl.end || 0)}. Lời tự chuyển khi video sang bài kế tiếp.`;
     } else if (mode === 'low') {
       els.liveNoticeText.textContent = '⚠️ Bản lời này có vẻ thiếu hoặc lệch nhịp so với bài đang phát — nên chọn bản đầy đủ hơn nếu có.';
-      const versions = Array.isArray(data.versions) ? data.versions : [];
-      if (versions.length >= 2) addNoticeButton('Đổi bản lời', openVersionPicker);
+      if (hasVersions) addNoticeButton('Đổi bản lời', openVersionPicker);
       addNoticeButton('Tìm bản khác', findOther);
     }
   }
@@ -1354,11 +1378,12 @@
     }
 
     const lines = data.synced ? parseLrc(data.synced) : [];
-    // Playing a live version whose lyrics only exist as a studio recording:
-    // the fixed timestamps would highlight the wrong lines, so default to
-    // plain lyrics and let the listener opt in to syncing / re-sync by tapping.
-    const liveMismatch = !!(data.live && lines.length && data.syncReliable === false);
-    const plainMode = lines.length && liveMismatch && state.syncMode !== 'sync';
+    // A live take, edited video or sped-up clip can differ noticeably in
+    // duration from the lyrics entry: fixed timestamps would highlight the
+    // wrong lines, so default to plain lyrics with a notice and let the
+    // listener opt in to syncing / re-sync by tapping a line.
+    const syncMismatch = !!(lines.length && data.syncReliable === false);
+    const plainMode = lines.length && syncMismatch && state.syncMode !== 'sync';
     // Tap-to-sync: whenever the playhead is known, clicking any line re-aligns
     // the lyrics from that line (not only for live versions).
     const canTapSync = !state.pinned && currentPosition() != null;
@@ -1382,7 +1407,7 @@
       renderOffset();
       els.lyrics.scrollTop = 0;
       if (pl) showLiveNotice('playlist');
-      else if (liveMismatch) showLiveNotice('sync');
+      else if (syncMismatch) showLiveNotice('sync');
       else if (data.live && data.liveVersion) showLiveNotice('live-ok');
       else if (data.lowQuality) showLiveNotice('low');
     } else {
@@ -1678,6 +1703,266 @@
   function closeSearch() {
     els.searchOverlay.hidden = true;
     els.searchResults.innerHTML = '';
+  }
+
+  /* ------------------------------------------------------- app updates */
+
+  function updateDismissedVersion() {
+    try { return localStorage.getItem(LS.updateDismissed) || ''; } catch { return ''; }
+  }
+  function dismissUpdateBanner() {
+    const st = state.update;
+    const v = st.info && st.info.latest;
+    if (v) { try { localStorage.setItem(LS.updateDismissed, v); } catch { /* ignore */ } }
+    if (els.updateBanner) els.updateBanner.hidden = true;
+  }
+
+  function updateUI() {
+    const st = state.update;
+    const info = st.info;
+    const status = state.status || {};
+    const current = status.version || (info && info.current) || '';
+    if (els.appVersionNote) els.appVersionNote.textContent = current ? `— phiên bản ${current}` : '';
+    const busyDownload = st.phase === 'downloading' || st.phase === 'checking' || st.phase === 'restarting';
+    const pct = st.phase === 'installing' || st.phase === 'restarting' ? 100 : Math.max(0, Math.min(100, Number(st.percent) || 0));
+    let text = '';
+    if (st.phase === 'checking') text = 'Đang kiểm tra bản cập nhật…';
+    else if (st.phase === 'downloading') text = `Đang tải bản cập nhật${info && info.latest ? ` v${info.latest}` : ''}… ${pct}%`;
+    else if (st.phase === 'installing') text = st.message || 'Đang mở trình cài đặt…';
+    else if (st.phase === 'permission') text = st.message || 'Cần bật quyền cài đặt ứng dụng không rõ nguồn gốc.';
+    else if (st.phase === 'restarting') text = 'Đang khởi động lại để hoàn tất cập nhật…';
+    else if (st.phase === 'error') text = st.error || 'Cập nhật thất bại.';
+    else if (info && info.ok && info.available) text = `Có bản mới v${info.latest} sẵn sàng cài đặt. Dữ liệu, kho lời và quyền đã cấp được giữ nguyên.`;
+    else if (info && info.ok) text = `Bạn đang dùng bản mới nhất (${info.current}).`;
+    else if (info && !info.ok) text = info.error || 'Không kiểm tra được bản cập nhật.';
+    else text = 'Kiểm tra bản mới trên GitHub Releases.';
+    if (els.updateStatusText) els.updateStatusText.textContent = text;
+
+    if (els.updateProgressWrap) {
+      const showBar = st.phase === 'downloading' || st.phase === 'installing' || st.phase === 'restarting';
+      els.updateProgressWrap.hidden = !showBar;
+      if (els.updateProgressFill) els.updateProgressFill.style.width = `${pct}%`;
+      if (els.updateProgressLabel) els.updateProgressLabel.textContent = `${pct}%`;
+    }
+    if (els.updateCheckBtn) {
+      els.updateCheckBtn.disabled = busyDownload;
+      els.updateCheckBtn.textContent = info && info.ok && info.available ? 'Kiểm tra lại' : 'Kiểm tra cập nhật';
+    }
+    if (els.updateInstallBtn) {
+      const available = !!(info && info.ok && info.available);
+      const showInstall = available && !busyDownload;
+      els.updateInstallBtn.hidden = !showInstall;
+      els.updateInstallBtn.disabled = busyDownload;
+      els.updateInstallBtn.textContent = st.phase === 'installing' ? 'Mở lại trình cài đặt'
+        : (st.phase === 'permission' ? 'Tiếp tục cài đặt'
+          : (st.phase === 'error' ? 'Thử lại' : 'Cập nhật ngay'));
+    }
+    if (!els.updateBanner) return;
+    const available = !!(info && info.ok && info.available);
+    const dismissed = updateDismissedVersion();
+    const showBanner = available && info.latest !== dismissed &&
+      st.phase !== 'installing' && st.phase !== 'permission' && st.phase !== 'restarting' && st.phase !== 'error';
+    if (showBanner) {
+      els.updateBanner.hidden = false;
+      if (st.phase === 'downloading') els.updateBannerText.textContent = `Đang tải bản cập nhật v${info.latest}… ${pct}%`;
+      else if (st.phase === 'checking') els.updateBannerText.textContent = 'Đang kiểm tra bản cập nhật…';
+      else els.updateBannerText.textContent = `Đã có bản mới v${info.latest} — cập nhật ngay, giữ nguyên dữ liệu và quyền đã cấp.`;
+      if (els.updateBannerInstall) {
+        els.updateBannerInstall.hidden = st.phase === 'downloading' || st.phase === 'checking';
+        els.updateBannerInstall.disabled = busyDownload;
+        els.updateBannerInstall.textContent = 'Cập nhật ngay';
+      }
+      if (els.updateBannerDismiss) els.updateBannerDismiss.hidden = st.phase === 'downloading' || st.phase === 'checking';
+    } else {
+      els.updateBanner.hidden = true;
+    }
+  }
+
+  async function checkForUpdates(force = false) {
+    const st = state.update;
+    if (st.phase === 'downloading' || st.phase === 'installing' || st.phase === 'restarting') return;
+    if (!force && Date.now() - st.lastCheck < 60 * 1000) { updateUI(); return; }
+    st.phase = 'checking';
+    updateUI();
+    try {
+      const res = await fetch('/api/update/check' + (force ? '?force=1' : ''), { cache: 'no-store' });
+      const data = await res.json();
+      st.lastCheck = Date.now();
+      st.info = data && typeof data === 'object' ? data : { ok: false, current: (state.status && state.status.version) || '', error: 'Không kiểm tra được bản cập nhật.' };
+      st.phase = 'idle';
+      st.error = '';
+    } catch {
+      st.lastCheck = Date.now();
+      st.info = { ok: false, current: (state.status && state.status.version) || '', error: 'Không kiểm tra được bản cập nhật.' };
+      st.phase = 'idle';
+      if (force) st.error = 'Không kiểm tra được bản cập nhật.';
+    }
+    updateUI();
+  }
+
+  function stopUpdateWatchdog() {
+    const st = state.update;
+    if (st.watch) { clearInterval(st.watch); st.watch = null; }
+  }
+
+  function handleUpdateStatus(info) {
+    const st = state.update;
+    const name = String((info && info.state) || '');
+    st.lastNativeAt = Date.now();
+    if (name !== 'downloading') stopUpdateWatchdog();
+    if (name === 'downloading') {
+      st.phase = 'downloading';
+      st.percent = Number(info.percent) || 0;
+      st.message = info.message || '';
+    } else if (name === 'installing') {
+      st.phase = 'installing';
+      st.percent = 100;
+      st.message = info.message || '';
+      toast(st.message || 'Đang mở trình cài đặt…');
+    } else if (name === 'permission') {
+      st.phase = 'permission';
+      st.message = info.message || '';
+      toast(st.message || 'Cần bật quyền cài đặt ứng dụng không rõ nguồn gốc.');
+    } else if (name === 'error') {
+      st.phase = 'error';
+      st.error = info.message || 'Cập nhật thất bại.';
+      toast(st.error);
+    } else {
+      st.phase = 'idle';
+    }
+    updateUI();
+  }
+
+  async function startUpdate() {
+    const st = state.update;
+    const info = st.info;
+    if (!info || !info.ok || !info.available) return;
+    if (st.phase === 'downloading' || st.phase === 'checking' || st.phase === 'restarting') return;
+    if (isAndroid()) {
+      if (!(window.LoiHooks && typeof window.LoiHooks.startUpdate === 'function')) {
+        window.open(info.pageUrl || 'https://github.com/kayce310/loi-lyrics/releases/latest', '_blank', 'noopener');
+        return;
+      }
+      st.phase = 'downloading';
+      st.percent = 0;
+      st.message = '';
+      st.error = '';
+      st.lastNativeAt = Date.now();
+      updateUI();
+      window.LoiHooks.startUpdate(info);
+      // Nếu tầng native không gọi lại trạng thái (lỗi bất thường), mở lại
+      // nút thử lại thay vì treo mãi ở trạng thái "đang tải".
+      stopUpdateWatchdog();
+      const startedAt = Date.now();
+      st.watch = setInterval(() => {
+        if (st.phase !== 'downloading') { stopUpdateWatchdog(); return; }
+        if (Date.now() - (st.lastNativeAt || startedAt) > 45000) {
+          stopUpdateWatchdog();
+          st.phase = 'error';
+          st.error = 'Không nhận được phản hồi từ trình cập nhật — hãy thử lại.';
+          updateUI();
+          toast(st.error);
+        }
+      }, 3000);
+      return;
+    }
+    stopUpdateWatchdog();
+    st.phase = 'downloading';
+    st.percent = 0;
+    st.message = '';
+    st.error = '';
+    updateUI();
+    try {
+      const res = await fetch('/api/update/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!data.ok) {
+        if (data.error === 'dev-mode') {
+          st.phase = 'idle';
+          st.error = data.message || 'Bản chạy từ mã nguồn — mở trang Releases để tải bản mới.';
+          updateUI();
+          toast(st.error);
+          if (data.pageUrl) window.open(data.pageUrl, '_blank', 'noopener');
+          return;
+        }
+        st.phase = 'error';
+        st.error = data.message || 'Không bắt đầu được cập nhật.';
+        updateUI();
+        return;
+      }
+      await pollWindowsUpdate(info);
+    } catch {
+      st.phase = 'error';
+      st.error = 'Không kết nối được máy chủ để cập nhật.';
+      updateUI();
+    }
+  }
+
+  async function pollWindowsUpdate(info) {
+    const st = state.update;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    for (let i = 0; i < 900; i++) {
+      await wait(600);
+      let p = null;
+      try {
+        const r = await fetch('/api/update/progress', { cache: 'no-store' });
+        p = await r.json();
+      } catch { continue; }
+      if (!p || !p.ok) continue;
+      if (p.state === 'downloading') {
+        st.phase = 'downloading';
+        st.percent = Number(p.percent) || 0;
+        updateUI();
+        continue;
+      }
+      if (p.state === 'error') {
+        st.phase = 'error';
+        st.error = p.error || 'Tải bản cập nhật thất bại.';
+        updateUI();
+        return;
+      }
+      if (p.state === 'ready') {
+        st.phase = 'installing';
+        st.percent = 100;
+        st.message = 'Đang chuẩn bị cài đặt…';
+        updateUI();
+        try {
+          const r2 = await fetch('/api/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const d2 = await r2.json();
+          if (!d2.ok) {
+            st.phase = 'error';
+            st.error = d2.message || 'Không cài đặt được bản cập nhật.';
+            updateUI();
+            return;
+          }
+        } catch {
+          st.phase = 'error';
+          st.error = 'Không cài đặt được bản cập nhật.';
+          updateUI();
+          return;
+        }
+        st.phase = 'restarting';
+        updateUI();
+        for (let j = 0; j < 60; j++) {
+          await wait(800);
+          try {
+            const r3 = await fetch('/api/status', { cache: 'no-store' });
+            const s3 = await r3.json();
+            if (s3 && s3.version && s3.version === info.latest) {
+              toast(`Đã cập nhật lên v${info.latest}`);
+              setTimeout(() => window.location.reload(), 500);
+              return;
+            }
+          } catch { /* server is restarting */ }
+        }
+        st.phase = 'error';
+        st.error = 'Đã cài bản mới nhưng chưa kết nối lại được — hãy mở lại Lời bài hát.';
+        updateUI();
+        return;
+      }
+    }
+    st.phase = 'error';
+    st.error = 'Tải bản cập nhật quá lâu — thử lại sau.';
+    updateUI();
   }
 
   /* ------------------------------------------------------- lyric versions */
@@ -1990,6 +2275,7 @@
     window.LoiHooks.onMicLevel = (level) => {
       if (micState === 'recording' || micState === 'testing') updateLevels(level);
     };
+    window.LoiHooks.onUpdateStatus = handleUpdateStatus;
   }
 
   function initWave() {
@@ -2364,6 +2650,10 @@
     });
 
     els.settingsBtn.addEventListener('click', () => openSettings());
+    if (els.updateCheckBtn) els.updateCheckBtn.addEventListener('click', () => checkForUpdates(true));
+    if (els.updateInstallBtn) els.updateInstallBtn.addEventListener('click', startUpdate);
+    if (els.updateBannerInstall) els.updateBannerInstall.addEventListener('click', startUpdate);
+    if (els.updateBannerDismiss) els.updateBannerDismiss.addEventListener('click', dismissUpdateBanner);
     if (els.androidListenBtn) {
       els.androidListenBtn.addEventListener('click', () => {
         if (window.LoiHooks && window.LoiHooks.openNotificationAccess) window.LoiHooks.openNotificationAccess();
@@ -2540,6 +2830,8 @@
     handleAppShortcut();
     registerServiceWorker();
     loadStatus();
+    // Tự kiểm tra bản mới sau khi giao diện ổn định (không chặn khởi động).
+    setTimeout(() => checkForUpdates(false), 1800);
     pollNow();
     setInterval(pollNow, 5000);
     requestAnimationFrame(tick);

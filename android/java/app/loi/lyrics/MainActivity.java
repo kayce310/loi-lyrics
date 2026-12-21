@@ -43,7 +43,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -83,6 +87,11 @@ public class MainActivity extends Activity {
     private volatile String micMime = "audio/mp4";
     private int pendingNativeMicSeconds = 0;
     private String pendingNativeMicToken = "";
+
+    // --- in-app self-update (downloads LoiBaiHat-android.apk from GitHub) ---
+    private volatile boolean updateDownloading = false;
+    private volatile boolean pendingUpdateInstall = false;
+    private volatile File updateApkFile = null;
 
     // --- floating lyrics overlay (livestream / singing) ------------------
     private WindowManager windowManager;
@@ -510,6 +519,169 @@ public class MainActivity extends Activity {
         });
     }
 
+    // -------------------------------------------------- app self-update
+
+    void startUpdateInstall(final String url, final String sha256Hex) {
+        if (pendingUpdateInstall) {
+            runOnUiThread(() -> launchUpdateInstaller());
+            return;
+        }
+        if (updateDownloading) return;
+        if (url == null || !url.startsWith("https://github.com/kayce310/loi-lyrics/releases/download/")) {
+            notifyUpdateStatus("error", 0, "Liên kết cập nhật không hợp lệ.");
+            return;
+        }
+        updateDownloading = true;
+        Thread t = new Thread(() -> downloadUpdateApk(url, sha256Hex == null ? "" : sha256Hex.trim().toLowerCase()), "loi-update");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void notifyUpdateStatus(String state, int percent, String message) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("state", state == null ? "" : state);
+            o.put("percent", Math.max(0, Math.min(100, percent)));
+            o.put("message", message == null ? "" : message);
+            final String js = "window.__loiNative && window.__loiNative.updateStatus && window.__loiNative.updateStatus(" + o.toString() + ")";
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    try { webView.evaluateJavascript(js, null); } catch (Exception ignored) { }
+                }
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private void downloadUpdateApk(String url, String sha256Hex) {
+        HttpURLConnection conn = null;
+        File tmp = new File(getCacheDir(), "loi-update.apk.tmp");
+        File out = new File(getCacheDir(), "loi-update.apk");
+        try {
+            if (tmp.exists()) tmp.delete();
+            if (out.exists()) out.delete();
+            updateApkFile = null;
+            String currentUrl = url;
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            long done = 0;
+            int redirects = 0;
+            notifyUpdateStatus("downloading", 0, "Đang tải bản cập nhật…");
+            while (true) {
+                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(60000);
+                conn.setRequestProperty("User-Agent", "loi-android/1.8.0");
+                conn.setRequestProperty("Accept", "application/octet-stream");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || !loc.startsWith("https://") || ++redirects > 5) throw new Exception("redirect");
+                    currentUrl = loc;
+                    continue;
+                }
+                if (code != 200) throw new Exception("HTTP " + code);
+                long total = 0;
+                try { total = conn.getContentLengthLong(); } catch (Exception ignored) { }
+                try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    int lastPct = -1;
+                    long lastReport = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                        done += n;
+                        long now = SystemClock.elapsedRealtime();
+                        int pct = total > 0 ? (int) Math.min(99, done * 100 / total) : 0;
+                        if (pct != lastPct && now - lastReport > 110) {
+                            lastPct = pct;
+                            lastReport = now;
+                            notifyUpdateStatus("downloading", pct, "Đang tải bản cập nhật…");
+                        }
+                    }
+                }
+                break;
+            }
+            if (!tmp.isFile() || tmp.length() < 200 * 1024) throw new Exception("Tệp cập nhật quá nhỏ");
+            if (!sha256Hex.isEmpty()) {
+                byte[] digest = md.digest();
+                StringBuilder sb = new StringBuilder();
+                for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
+                if (!sb.toString().equalsIgnoreCase(sha256Hex)) throw new Exception("Mã kiểm tra SHA-256 không khớp");
+            }
+            try (FileInputStream zis = new FileInputStream(tmp)) {
+                int b0 = zis.read();
+                int b1 = zis.read();
+                if (b0 != 'P' || b1 != 'K') throw new Exception("Tệp cập nhật không phải APK hợp lệ");
+            }
+            if (out.exists()) out.delete();
+            if (!tmp.renameTo(out)) {
+                try (InputStream in = new FileInputStream(tmp); FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                tmp.delete();
+            }
+            updateApkFile = out;
+            updateDownloading = false;
+            runOnUiThread(() -> launchUpdateInstaller());
+        } catch (Exception e) {
+            updateDownloading = false;
+            try { if (tmp.exists()) tmp.delete(); } catch (Exception ignored) { }
+            String msg = e.getMessage();
+            if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
+            if (msg.length() > 80) msg = msg.substring(0, 80);
+            notifyUpdateStatus("error", 0, "Không tải được bản cập nhật (" + msg + ").");
+        } finally {
+            try { if (conn != null) conn.disconnect(); } catch (Exception ignored) { }
+        }
+    }
+
+    private boolean canInstallApk() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) return getPackageManager().canRequestPackageInstalls();
+        } catch (Exception ignored) { }
+        return true;
+    }
+
+    private void launchUpdateInstaller() {
+        File f = updateApkFile;
+        if (f == null || !f.isFile()) {
+            notifyUpdateStatus("error", 0, "Không tìm thấy tệp cập nhật.");
+            return;
+        }
+        if (!canInstallApk()) {
+            pendingUpdateInstall = true;
+            notifyUpdateStatus("permission", 0, "Bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi quay lại để cập nhật.");
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) { }
+            }
+            return;
+        }
+        pendingUpdateInstall = false;
+        try {
+            Uri uri = Uri.parse("content://" + UpdateFileProvider.AUTHORITY + "/" + f.getName());
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            notifyUpdateStatus("installing", 100, "Đang mở trình cài đặt — bấm Cài đặt để cập nhật. Dữ liệu và quyền đã cấp được giữ nguyên.");
+            startActivity(intent);
+        } catch (Exception e) {
+            notifyUpdateStatus("error", 0, "Không mở được trình cài đặt (" + e.getClass().getSimpleName() + ").");
+        }
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -826,6 +998,11 @@ public class MainActivity extends Activity {
         if (overlaySettingsPending) {
             overlaySettingsPending = false;
             mainHandler.postDelayed(this::resolvePendingOverlay, 350);
+        }
+        if (pendingUpdateInstall && canInstallApk()) {
+            mainHandler.postDelayed(() -> {
+                if (pendingUpdateInstall) launchUpdateInstaller();
+            }, 350);
         }
     }
 

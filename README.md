@@ -57,7 +57,7 @@
 ### Lời đồng bộ và độ chính xác
 
 - **Lời đồng bộ từ [LRCLIB](https://lrclib.net)** — tự cuộn và tô sáng đúng câu đang hát; màu giao diện chuyển theo ảnh bìa.
-- **Tự xác nhận trước khi hiện lời** — chỉ hiển thị khi tên bài, nghệ sĩ và thời lượng khớp; thiếu căn cứ thì báo “chưa tìm thấy lời” kèm các lựa chọn thay thế (nghe trực tiếp để đoán lại bài, tự thêm lời, tìm bản khác…), thay vì hiện lời của bài khác.
+- **Tự xác nhận trước khi hiện lời** — chỉ hiển thị khi tên bài, nghệ sĩ và thời lượng khớp; thiếu căn cứ thì báo “chưa tìm thấy lời” kèm các lựa chọn thay thế (nghe trực tiếp để đoán lại bài, tự thêm lời, tìm bản khác…), thay vì hiện lời của bài khác. Nếu bản lời khớp tên bài + nghệ sĩ nhưng lệch thời lượng nhiều (video cắt ghép, bản sped-up, live không có bản tương ứng), app mở lời ở dạng văn bản kèm cảnh báo và nút **Vẫn bật đồng bộ** thay vì tự động tô sáng sai nhịp.
 - **Chọn đúng bản lời, không lấy bản đầu tiên** (Windows và Android) — LRCLIB có thể có nhiều bản ghi cho cùng một bài (bản gốc, bản live, remix, bản cắt cụt). Lời bài hát chấm điểm từng bản theo độ phủ thời lượng, khoảng trống bất thường, mật độ câu, nhãn phiên bản (live/remix/cover) và độ khớp thời lượng để chọn bản đầy đủ, tin cậy nhất. Nút **Đổi bản lời (N)** mở danh sách các phiên bản; lựa chọn được ghi nhớ theo bài, và bản đang dùng có vẻ thiếu hoặc lệch nhịp sẽ hiện cảnh báo rõ.
 - **Hiểu tiêu đề YouTube đa ngôn ngữ** (bản Windows) — bóc `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, tách `Ca sĩ - Bài hát` / `Bài hát | Ca sĩ`, dấu nháy kiểu K-pop/Nhật/Trung, kênh `VEVO`, `- Topic`… Kể cả tiêu đề video dài kiểu “Gấp đôi da diết với 2 bản tình ca Anh Chưa Thương Em Đến Vậy Đâu - Rồi Em...”: app tách cụm, bỏ đoạn mào đầu và tìm đúng bài có lời đồng bộ nằm trong tiêu đề (kèm ghi chú “khớp theo tên bài + thời lượng”).
 - **Video playlist hoặc tổng hợp** (bản Windows) — với video dài không có lời riêng, Lời tìm đúng video (tên + kênh + thời lượng), đọc tracklist có mốc thời gian trong phần mô tả, hiện lời của bài đang phát và tự chuyển khi video sang bài kế tiếp (kể cả khi tua lùi).
@@ -88,6 +88,7 @@
 
 - Giao diện tối, kính mờ, màu chuyển theo bài; lịch sử *Gần đây* có ảnh thu nhỏ; chế độ **tập trung** toàn màn hình; tôn trọng `prefers-reduced-motion`.
 - **Một file `LoiBaiHat.exe`** cho Windows — không cần cài đặt hay Python; hoặc chạy trực tiếp từ mã nguồn.
+- **Tự cập nhật ngay trong app (Windows và Android)** — khi mở app, Lời bài hát tự kiểm tra bản mới trên GitHub Releases và hiện nút **Cập nhật ngay** (đồng thời có mục *Cập nhật ứng dụng* trong Cài đặt). Bản Windows tải `LoiBaiHat.exe`, kiểm tra dung lượng + SHA-256 rồi thay file đang chạy và tự khởi động lại; bản Android tải `LoiBaiHat-android.apk`, kiểm tra SHA-256 rồi mở trình cài đặt hệ thống để cài đè. Dữ liệu, kho lời và các quyền đã cấp được giữ nguyên; bản chạy từ mã nguồn chỉ mở trang Releases.
 - **Cài như ứng dụng (PWA)** trên Edge/Chrome, kèm lối tắt “Tìm bài hát” và “Chế độ tập trung”.
 
 ## Ảnh chụp
@@ -106,6 +107,7 @@
 1. Nhấp đúp để chạy — app mở trong cửa sổ riêng (Edge/Chrome ở chế độ app), không cần cài đặt.
 2. Yêu cầu Windows 10/11. Không cần cài Python khi dùng bản `.exe`.
 3. Lần đầu chạy, Windows SmartScreen có thể cảnh báo vì file chưa ký số — bấm **More info → Run anyway**.
+4. Khi có bản mới, app tự báo và cập nhật ngay trong app (tải `LoiBaiHat.exe` từ GitHub Releases, kiểm tra SHA-256, thay file rồi tự khởi động lại — không cần tải/cài thủ công); mục *Cập nhật ứng dụng* trong Cài đặt cũng có nút kiểm tra/cập nhật.
 
 Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:startup`, rồi kéo lối tắt của `LoiBaiHat.exe` vào thư mục vừa mở.
 
@@ -117,7 +119,7 @@ Muốn app tự khởi động cùng Windows: nhấn `Win + R`, gõ `shell:start
 2. Mở **Lời bài hát**. Muốn *Nghe & đoán bài*: vào **Cài đặt** (bánh răng) dán token AudD (lấy miễn phí, có bản dùng thử tại [dashboard.audd.io](https://dashboard.audd.io/)) rồi bấm **Lưu cài đặt**.
 3. Khi được hỏi, cấp quyền **Micro** (cho nút nghe & đoán bài), **Hiển thị trên ứng dụng khác** (cho nút *Nổi lời*) và **Truy cập thông báo** (cho *Tự nhận nhạc đang phát*). Không bật cũng dùng được tìm lời, kho lời của bạn và chế độ tập trung.
 
-> **Cập nhật & cài đè:** các bản Android từ 1.6.0 dùng cùng tên gói (`app.loi.lyrics`) và cùng khoá ký nên cài đè lên bản cũ sẽ giữ nguyên token AudD, kho lời, lịch sử *Gần đây* và các quyền đã cấp. Từ bản 1.7.0, tên hiển thị là **Lời bài hát** (file cài đặt `LoiBaiHat-android.apk`). Nếu sau khi cập nhật màn hình chính hiện **“Cấp lại quyền tự nhận nhạc”**, hãy bấm vào đó rồi tắt–bật lại **Lời bài hát** trong danh sách Truy cập thông báo — không cần gỡ app.
+> **Cập nhật & cài đè:** các bản Android từ 1.6.0 dùng cùng tên gói (`app.loi.lyrics`) và cùng khoá ký nên cài đè lên bản cũ sẽ giữ nguyên token AudD, kho lời, lịch sử *Gần đây* và các quyền đã cấp. Từ bản 1.8.0, app tự kiểm tra bản mới và có nút **Cập nhật ngay** (hoặc Cài đặt → *Cập nhật ứng dụng*): app tải `LoiBaiHat-android.apk`, kiểm tra SHA-256 rồi mở trình cài đặt của Android — lần đầu Android có thể hỏi bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho **Lời bài hát** (app tự mở đúng trang cài đặt), sau đó chỉ cần bấm **Cài đặt**. Bạn vẫn có thể tải thủ công trên trang Releases nếu muốn. Tên hiển thị là **Lời bài hát** (file cài đặt `LoiBaiHat-android.apk`). Nếu sau khi cập nhật màn hình chính hiện **“Cấp lại quyền tự nhận nhạc”**, hãy bấm vào đó rồi tắt–bật lại **Lời bài hát** trong danh sách Truy cập thông báo — không cần gỡ app.
 
 ### Chạy từ mã nguồn (Windows)
 
@@ -221,12 +223,13 @@ Trên Android, nút **Back** của hệ thống đóng hộp thoại đang mở 
 | Không bấm được “Nổi lời” (Android) | Lần đầu bấm sẽ mở trang cài đặt của hệ thống: bật **Hiển thị trên ứng dụng khác** cho **Lời bài hát** rồi quay lại — khung lời sẽ tự hiện. |
 | Nhiều tab cùng trình duyệt đang phát (Windows) | Mỗi tab xuất hiện riêng trong **Nguồn đang phát** (`Edge (1)`, `Edge (2)`…); nguồn ẩn tên bài bị xếp sau khi ở chế độ Tự động. |
 | Sau khi cài đè bản Android mới, màn hình chính hiện “Cấp lại quyền tự nhận nhạc” | Bấm nút đó rồi tắt–bật lại **Lời bài hát** trong danh sách Truy cập thông báo — không cần gỡ app. |
+| Cập nhật trong app báo lỗi hoặc không tải được | Kiểm tra mạng rồi bấm **Thử lại**. Trên Android, nếu app mời bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc”, bật cho **Lời bài hát** rồi quay lại app. Nếu vẫn không được, tải file mới thủ công trên trang Releases — dữ liệu và quyền đã cấp vẫn được giữ nguyên. |
 | Spotify báo lỗi Redirect URI (Windows) | Kiểm tra Redirect URI trong Spotify Dashboard trùng với URI hiện tại trong Cài đặt (bấm **Sao chép**). Nếu đổi cổng, cần cập nhật lại URI trong Dashboard. |
 
 ## Quyền riêng tư
 
 - **Cục bộ trước tiên** — bản Windows chỉ lắng nghe `127.0.0.1`; bản Android không có máy chủ nào. Không telemetry, không quảng cáo, không tài khoản.
-- **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai (bản Windows); đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó.
+- **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai (bản Windows); đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó; yêu cầu tới GitHub Releases khi kiểm tra hoặc tải bản cập nhật (không gửi dữ liệu bài hát hay token).
 - **Dữ liệu trên máy** — bản Windows: lời của bạn trong `data/custom-lyrics.json`, token trong `config.json`, cache lời trong `data/` (bản `.exe` lưu trong `%APPDATA%\Loi`); lựa chọn bản lời lưu trong `localStorage` của trình duyệt. Bản Android: token, kho lời, lịch sử gần đây và lựa chọn bản lời nằm trong bộ nhớ riêng của app trên điện thoại. Token không được gửi đi đâu ngoài chính dịch vụ tương ứng và không được nhúng vào APK.
 - **Riêng tư trên Android** — quyền “Truy cập thông báo” của Android là công tắc chung cho mọi ứng dụng, nhưng Lời bài hát **không đọc nội dung thông báo**: app không lắng nghe thông báo và chỉ đọc media session (tên bài, ca sĩ, ảnh bìa, trạng thái phát) của app nhạc & trình duyệt; tin nhắn và mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram, Gmail…) bị bỏ qua trước khi đọc dữ liệu. Micro được ghi trực tiếp bằng `MediaRecorder` của Android và chỉ gửi lên AudD khi bạn bấm nghe & đoán bài.
 - **Âm thanh** — đoạn thu 8 giây chỉ gửi tới AudD để nhận diện và không được lưu lại; file ghi tạm (WAV trên Windows, `.m4a` trên Android) bị xoá ngay sau khi gửi.
@@ -267,8 +270,8 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **56 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`): phân tích tiêu đề, tự xác nhận lời, chọn phiên bản lời theo độ tin cậy (độ phủ, khoảng trống, biến thể live/remix, cảnh báo bản thiếu lời), xử lý bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại) và gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản).
-- **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**. Bộ 24 ca “metadata thật” kiểu YouTube/Spotify cũng đạt **24/24** trên cả backend Windows lẫn Android.
+- **84 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`, `tests/test_update.py`): phân tích tiêu đề, tự xác nhận lời, chọn phiên bản lời theo độ tin cậy (độ phủ, khoảng trống, biến thể live/remix, cảnh báo bản thiếu lời), xử lý bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại), gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản) và tự cập nhật trong app (so sánh phiên bản, xác minh dung lượng/SHA-256 gói tải, quy trình cài đặt Windows/Android, kết nối UI với endpoint cập nhật).
+- **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**. Bộ 24 ca “metadata thật” kiểu YouTube/Spotify cũng đạt **24/24** trên cả backend Windows lẫn Android. Bộ QA ngẫu nhiên trên dữ liệu YouTube/Spotify thật (3 seed × 40 mẫu mỗi nguồn, `random_qa.py`) không có ca ghép sai bài nào; các ca trượt còn lại là video tổng hợp/karaoke/cover không có lời trên LRCLIB.
 - **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: unit test, dựng `LoiBaiHat.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: dựng `LoiBaiHat-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 
 ## Cấu trúc dự án

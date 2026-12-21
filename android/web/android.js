@@ -43,6 +43,9 @@
     micLevel(level) {
       try { if (window.LoiHooks && window.LoiHooks.onMicLevel) window.LoiHooks.onMicLevel(Number(level) || 0); } catch (e) { /* ignore */ }
     },
+    updateStatus(info) {
+      try { if (window.LoiHooks && window.LoiHooks.onUpdateStatus) window.LoiHooks.onUpdateStatus(info || {}); } catch (e) { /* ignore */ }
+    },
   };
 
   function bytesToB64(bytes) {
@@ -209,7 +212,7 @@
      LRCLIB's result order. */
 
   const VARIANT_LIVE_RE = /\b(live|concert|unplugged|in\s+concert|on\s+stage|live\s+at|live\s+from|live\s+session|studio\s+live\s+session|en\s+vivo|ao\s+vivo)\b/i;
-  const VARIANT_REMIX_RE = /\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|nightcore|slowed|extended\s+mix|club\s+mix)\b/i;
+  const VARIANT_REMIX_RE = /\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|speed(?:\s*up)?|nightcore|slowed|extended\s+mix|club\s+mix)\b/i;
   const VARIANT_COVER_RE = /\b(cover|karaoke|parody|instrumental|piano\s+version|music\s+box|lullaby)\b/i;
   const VARIANT_ACOUSTIC_RE = /\b(acoustic)\b/i;
   const JUNK_ALBUM_RE = /\b(radio|playlist|videos?|chill|đề xuất|de xuat|tuyển tập|tuyen tap|compilation|collection|top\s*\d*|hits?|nonstop|mix|lofi|lo-fi)\b/i;
@@ -317,9 +320,11 @@
   function isLowTrustQuality(q) {
     if (!q || !q.hasSynced) return false;
     const cov = q.coverage;
+    const score = q.score || 0;
     if (cov != null && cov < 0.62) return true;
-    if ((q.longGaps || 0) >= 2 && (q.score || 0) < 3.0) return true;
-    if (cov != null && cov < 0.72 && (q.score || 0) < 3.6) return true;
+    // Long instrumental breaks are legitimate in slow songs; only warn when
+    // they come together with a low trust score and lyrics ending early.
+    if (cov != null && cov < 0.78 && (q.longGaps || 0) >= 2 && score < 2.6) return true;
     return false;
   }
 
@@ -338,18 +343,52 @@
   function compareTitles(itemTitle, itemArtist, title, artist) {
     const itVariants = titleVariants(itemTitle, itemArtist);
     const ntVariants = titleVariants(title, artist);
-    let exact = false;
-    let jacc = 0;
-    let contain = 0;
+    let best = null;
     for (const it of itVariants) {
       for (const nt of ntVariants) {
         const sim = setSimilarity(it, nt);
-        if (sim[0] === 1 && sim[1] === 1) exact = true; // identical token sets
-        if (sim[0] > jacc) jacc = sim[0];
-        if (sim[1] > contain) contain = sim[1];
+        const e = sim[0] === 1 && sim[1] === 1;
+        const key = [e ? 1 : 0, Math.round(sim[0] * 1e6), Math.round(sim[1] * 1e6)];
+        const better = !best || key[0] > best.key[0] ||
+          (key[0] === best.key[0] && (key[1] > best.key[1] || (key[1] === best.key[1] && key[2] > best.key[2])));
+        if (better) {
+          const ns = new Set(nt);
+          const is = new Set(it);
+          best = {
+            key, exact: e, jacc: sim[0], contain: sim[1],
+            extraItem: it.filter((x) => !ns.has(x)).length,
+            extraQuery: nt.filter((x) => !is.has(x)).length,
+          };
+        }
       }
     }
-    return { exact, jacc, contain, itVariants, ntVariants };
+    return {
+      exact: best ? best.exact : false, jacc: best ? best.jacc : 0, contain: best ? best.contain : 0,
+      extraItem: best ? best.extraItem : 0, extraQuery: best ? best.extraQuery : 0,
+      itVariants, ntVariants,
+    };
+  }
+
+  function titleAcceptable(cmp, artistMatch, strict) {
+    if (!cmp) return false;
+    if (cmp.exact) return true;
+    const jacc = cmp.jacc;
+    const contain = cmp.contain;
+    const extraIt = cmp.extraItem || 0;
+    const extraNt = cmp.extraQuery || 0;
+    if (strict) {
+      if (jacc < 0.9) return false;
+      if (extraNt === 0 && extraIt >= 2 && jacc < 0.95) return false;
+      return true;
+    }
+    if (artistMatch) {
+      if (extraNt === 0 && extraIt >= 2 && jacc < 0.78) return false;
+      if (jacc >= 0.45) return true;
+      if (contain >= 0.85 && extraIt === 0) return true;
+      return false;
+    }
+    if (extraNt === 0 && extraIt >= 2 && jacc < 0.78) return false;
+    return jacc >= 0.55 || (contain >= 0.9 && Math.min.apply(null, cmp.itVariants.map((v) => v.length)) >= 2);
   }
 
   function verifyMatch(item, artist, title, duration) {
@@ -366,10 +405,10 @@
     const diff = hasDur ? Math.abs(itemDur - dur) : null;
     let confidence;
     if (state === 'match') {
-      if (!(cmp.exact || cmp.jacc >= 0.34 || cmp.contain >= 0.85)) return null;
+      if (!titleAcceptable(cmp, true, false)) return null;
       confidence = (cmp.exact || cmp.jacc >= 0.75 || cmp.contain >= 0.95) ? 'high' : 'medium';
     } else {
-      if (!(cmp.exact || cmp.jacc >= 0.9)) return null;
+      if (!titleAcceptable(cmp, false, true)) return null;
       if (!(synced || instrumental)) return null;
       if (!hasDur) return null;
       const limit = state === 'mismatch' ? Math.max(3.0, 0.012 * dur) : Math.max(5.0, 0.025 * dur);
@@ -384,11 +423,7 @@
     if (!cmp.itVariants.length || !cmp.ntVariants.length) return null;
     const aSim = artistSim(norm(artist), norm(item.artistName));
     const artistMatch = !!norm(artist) && aSim >= 0.6;
-    let titleOk;
-    if (cmp.exact) titleOk = true;
-    else if (artistMatch) titleOk = cmp.jacc >= 0.34 || cmp.contain >= 0.85;
-    else titleOk = cmp.jacc >= 0.55 || (cmp.contain >= 0.9 && Math.min.apply(null, cmp.itVariants.map((v) => v.length)) >= 2);
-    if (!titleOk) return null;
+    if (!titleAcceptable(cmp, artistMatch, false)) return null;
     let score = cmp.exact ? 5.0 : 4.0 * cmp.jacc;
     if (artistMatch) score += 3.0 * aSim;
     else if (norm(artist) && norm(item.artistName) && aSim > 0) score += 0.5 * aSim;
@@ -484,7 +519,7 @@
   /* ------------------------------------------------------- titles & artists */
 
   const QUOTE_CHARS = "'\"“”‘’`「」『』【】";
-  const DECOR_WORDS = 'official|music|video|videos|mv|m/v|lyric|lyrics|audio|visualizer|visualiser|hd|hq|4k|8k|uhd|1080p|720p|60fps|remaster|remastered|performance|stage|acoustic|cover|karaoke|instrumental|vietsub|engsub|teaser|trailer|version|edit|extended|explicit|clean|live|letra|traducao|legendado|mmsub|ost|soundtrack|officiel|clip|paroles|full';
+  const DECOR_WORDS = 'official|music|video|videos|mv|m|v|lyric|lyrics|audio|visualizer|visualiser|art|track|only|hd|hq|4k|8k|uhd|fhd|1080p|720p|480p|2160p|60fps|remaster|remastered|performance|stage|acoustic|cover|karaoke|instrumental|beat|vietsub|engsub|sub|phu|de|loi|viet|chinh|thuc|teaser|trailer|short|film|dance|practice|choreography|prod|produced|by|from|the|album|full|explicit|clean|radio|edit|extended|version|bonus|color|coded|letra|traducao|legendado|mmsub|amv|op|ed|ost|soundtrack|theme|remix|mashup|new|hot|trending|premiere|exclusive|reaction|officiel|officielle|clip|clips|paroles|parole|chanson|nouveaute';
 
   function stripQuotes(text) {
     let t = String(text || '').trim();
@@ -551,6 +586,172 @@
       if (m && m[0].trim() && m[0].trim() !== t) add(m[0]);
     }
     return out.slice(0, 4);
+  }
+
+  /* ------------------------------------------- title readings
+     Port of server.py's lyrics_candidates: YouTube titles are often
+     "Artist - Song (Official MV) | 4K" or "Song - Artist || Lyrics video"
+     while the channel is a fan channel. Try every plausible (artist, song)
+     reading of the title instead of trusting the raw metadata pair. */
+
+  const DECOR_RE = new RegExp('^(?:' + DECOR_WORDS + ')$', 'i');
+  const DECOR_STRONG_RE = /\b(official|video|videos|mv|m\/v|lyric|lyrics|audio|visuali[sz]er|vietsub|engsub|remaster(?:ed)?|live|acoustic|cover|karaoke|instrumental|performance|teaser|trailer|prod|produced|version|edit|remix|mashup|ost|soundtrack|4k|8k|hd|hq|1080p|720p|officiel|clip|paroles)\b/i;
+  const TRAILING_DECOR_RE = new RegExp('\\s*(?:[-–—|]\\s*)?\\b(?:official\\s+)?(?:music\\s+video|lyric\\s+video|lyrics?\\s+video|video\\s*lyrics|visuali[sz]er|audio\\s+only|audio|m/v|mv|video)\\b(?:\\s+(?:' + DECOR_WORDS + '))*\\s*$', 'i');
+  const TITLE_SEP_SPLIT_RE = /\s*(?:\||｜|•|·|\/\/)\s*|\s+\/\s+|\s+_\s+|\s+[-–—]\s+|\s*[–—]\s*/;
+  const GENERIC_ARTISTS = new Set(['youtube', 'youtube music', 'vevo', 'topic', 'soundcloud', 'spotify', 'unknown']);
+  const GENERIC_ARTIST_WORDS_RE = /\b(records|entertainment|official|channel|labels?|music|network|media|studio|studios|production|productions|film|group|tv|vevo|topic|soundcloud|spotify|youtube|unknown|1thek|smtown|weverse|stone)\b/i;
+
+  function isDecoration(text) {
+    const raw = String(text || '');
+    if (/\b(bonus\s+track|full\s+album|out\s+now|streaming\s+now|available\s+now)\b/i.test(raw)) return true;
+    if (/^\s*(ost|original\s+soundtrack)\b/i.test(raw)) return true;
+    const tokens = norm(raw).split(' ').filter(Boolean);
+    if (!tokens.length) return true;
+    if (DECOR_STRONG_RE.test(raw)) {
+      return tokens.every((t) => DECOR_RE.test(t) || /^\d+$/.test(t) || t === 'by' || t === 'the' || t === 'from');
+    }
+    return false;
+  }
+
+  function stripDecorBrackets(text) {
+    return String(text || '').replace(/[(\[{]([^)\]}]*)[)\}\]]/g, (m, inner) => (isDecoration(inner) ? ' ' : m));
+  }
+
+  function stripTrailingDecor(text) {
+    let t = String(text || '').trim();
+    for (let i = 0; i < 4; i++) {
+      const n = t.replace(TRAILING_DECOR_RE, '').replace(/^[ \-–—|•]+|[ \-–—|•]+$/g, '');
+      if (n === t) break;
+      t = n;
+    }
+    return t;
+  }
+
+  function stripOst(text) {
+    const t = String(text || '');
+    const m = /\s*[-–—|:]?\s*\b(?:ost|original\s+soundtrack)\b\.?\s*[:.\-–—]?\s*\S.*$/i.exec(t);
+    if (m && m.index > 0) return t.slice(0, m.index).replace(/[ \-–—|:(]+$/g, '');
+    return t;
+  }
+
+  function splitTitleParts(title) {
+    const parts = [];
+    const rawParts = String(title || '').split(TITLE_SEP_SPLIT_RE);
+    for (const raw of rawParts) {
+      let part = stripOst(raw);
+      part = stripDecorBrackets(part).trim();
+      part = stripTrailingDecor(part);
+      part = stripQuotes(squashSpaces(part).replace(/^[ \-–—|•]+|[ \-–—|•]+$/g, ''));
+      if (!part || isDecoration(part)) continue;
+      const qmatch = /["“”'‘’`「」『』【】]([^"“”'‘’`「」『』【】]{2,})["“”'‘’`「」『』【】]/.exec(part);
+      if (qmatch && part.slice(qmatch.index + qmatch[0].length).trim() === '' && part.slice(0, qmatch.index).trim()) {
+        const rest = stripQuotes(part.slice(0, qmatch.index));
+        if (rest) parts.push(rest);
+        parts.push(stripQuotes(qmatch[1]));
+      } else {
+        parts.push(part);
+      }
+    }
+    return parts;
+  }
+
+  function squashSpaces(s) { return String(s || '').replace(/\s{2,}/g, ' ').trim(); }
+
+  function isGenericArtistJS(artist) {
+    const a = norm(cleanArtist(artist));
+    if (!a || GENERIC_ARTISTS.has(a)) return true;
+    return GENERIC_ARTIST_WORDS_RE.test(a);
+  }
+
+  function channelPartSim(channel, part) {
+    const nc = norm(channel);
+    const np = norm(part);
+    if (!nc || !np) return 0;
+    if (nc === np || nc.replace(/ /g, '') === np.replace(/ /g, '')) return 1;
+    if (np.split(' ').length > nc.split(' ').length + 2) return 0;
+    return artistSim(nc, np);
+  }
+
+  function lyricsCandidatesJS(artist, title) {
+    const channel = cleanArtist(artist);
+    const channelSpecific = !isGenericArtistJS(channel);
+    const parts = splitTitleParts(title);
+    const pairs = [];
+    const add = (a, t) => {
+      a = String(a || '').trim();
+      t = String(t || '').trim();
+      if (!t || isDecoration(t)) return;
+      if (pairs.some((p) => p[0] === a && p[1] === t)) return;
+      pairs.push([a, t]);
+    };
+    if (!parts.length) {
+      if (channelSpecific) add(channel, title); else add('', title);
+      return pairs.length ? pairs : [['', title]];
+    }
+    if (parts.length === 1) {
+      if (channelSpecific) add(channel, parts[0]); else add('', parts[0]);
+      return pairs;
+    }
+    let artistIdx = -1;
+    let artistFromChannel = false;
+    if (channelSpecific) {
+      let bestSim = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const sim = channelPartSim(channel, parts[i]);
+        if (sim > bestSim) { bestSim = sim; artistIdx = i; }
+      }
+      if (bestSim >= 0.6) artistFromChannel = true; else artistIdx = -1;
+    }
+    if (artistIdx < 0) {
+      for (let i = 0; i < parts.length; i++) {
+        if (/\s+x\s+|\s&\s/i.test(parts[i])) { artistIdx = i; break; }
+      }
+    }
+    if (artistIdx >= 0) {
+      const songParts = parts.filter((_, i) => i !== artistIdx);
+      const a = parts[artistIdx];
+      for (const song of songParts) {
+        add(a, song);
+        if (channelSpecific && cleanArtist(a) !== channel) add(channel, song);
+        if (!channelSpecific) add('', song);
+      }
+      if (!artistFromChannel) {
+        for (const p of parts) for (const q of parts) if (p !== q) add(p, q);
+      }
+      return pairs.slice(0, 10);
+    }
+    if (parts.length >= 3) {
+      const first = parts[0];
+      const second = parts[1];
+      for (const p of parts.slice(1)) {
+        add(p, first);
+        if (channelSpecific) add(channel, first);
+      }
+      if (!channelSpecific) add('', first);
+      for (const other of parts.slice(2)) {
+        add(first, other);
+        add(second, other);
+        if (!channelSpecific) add('', other);
+      }
+      return pairs.slice(0, 10);
+    }
+    const first = parts[0];
+    const second = parts[1];
+    for (const pair of [[first, second], [second, first]]) {
+      if (channelSpecific && pair[0] !== channel) add(channel, pair[1]);
+      add(pair[0], pair[1]);
+      if (!channelSpecific) add('', pair[1]);
+    }
+    return pairs.slice(0, 10);
+  }
+
+  function readingBonusJS(channel, artist, title) {
+    let bonus = 0;
+    if (channel && !isGenericArtistJS(channel)) {
+      if (artistSim(norm(cleanArtist(channel)), norm(artist)) >= 0.6) bonus += 0.5;
+    }
+    if (norm(artist).replace(/ /g, '').length < norm(title).replace(/ /g, '').length) bonus += 0.2;
+    return bonus;
   }
 
   /* -------------------------------------------------------------- LRCLIB */
@@ -669,6 +870,52 @@
       const alt = await syncedVariant(best, duration);
       if (alt) best = alt;
     }
+    return best;
+  }
+
+  async function findBestItemJS(artist, title, album, duration, searchCache, pool) {
+    const channel = cleanArtist(artist);
+    const candidates = lyricsCandidatesJS(artist, title).slice(0, 8);
+    let best = null;
+    let bestTotal = 0;
+    let bestPool = [];
+    let bestArtistN = '';
+    let bestTitleN = '';
+    let bestSupport = 0;
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const ca = candidates[idx][0];
+      const ct = candidates[idx][1];
+      const readPool = [];
+      const item = await findLrclibItem(ca, ct, duration, searchCache, album, readPool);
+      if (!item) continue;
+      const bonus = readingBonusJS(channel, ca, ct);
+      const total = (Number(item._rank) || 0) + bonus;
+      const caN = norm(ca);
+      const ctN = norm(ct);
+      // Distinct verified entries found for this reading.
+      const ids = new Set();
+      for (const it of readPool) {
+        const k = it && it.id != null ? String(it.id)
+          : JSON.stringify([it && it.trackName, it && it.artistName, it && it.duration]);
+        ids.add(k);
+      }
+      const support = ids.size;
+      let take = total > bestTotal;
+      // A reading and its reverse (title/artist roles swapped) can both verify:
+      // a single LRCLIB upload with swapped fields may out-score a real song's
+      // entries, so on close scores the better-corroborated reading wins.
+      if (best && caN === bestTitleN && ctN === bestArtistN) {
+        if (total > bestTotal + 2.5) take = true;
+        else if (total < bestTotal - 2.5) take = false;
+        else take = support > bestSupport || (support === bestSupport && total > bestTotal);
+      }
+      if (take) {
+        best = item; bestTotal = total; bestPool = readPool;
+        bestArtistN = caN; bestTitleN = ctN; bestSupport = support;
+      }
+      if (idx === 0 && (Number(item._rank) || 0) >= 11.0 && !isGenericArtistJS(channel) && bonus >= 0.5) break;
+    }
+    if (pool) for (const p of bestPool) pool.push(p);
     return best;
   }
 
@@ -804,6 +1051,13 @@
         if (duration > 0 && itemDur > duration + 6) continue; // song can't be longer than the video/session
         const aSim = Math.max(artistSim(norm(artist), norm(item.artistName)),
           artistSim(norm(primaryArtist(artist)), norm(item.artistName)));
+        let meaningful = 0;
+        for (const tok of tTokens) {
+          if (tok.length > 1 && !/^\d+$/.test(tok) && !GENERIC_TITLE_WORDS.has(tok)) meaningful++;
+        }
+        // A short coincidental phrase inside a messy title is only trusted
+        // when the artist matches; otherwise require a distinctive title.
+        if (aSim < 0.6 && meaningful < 4) continue;
         let score = Math.min(8, tTokens.length) + aSim * 4 + Math.max(0, 1.5 - 0.06 * order);
         if (duration > 0) score += Math.max(0, 1 - Math.abs(duration - itemDur) / Math.max(1, duration)) * 0.5;
         if (score > bestScore) {
@@ -893,11 +1147,16 @@
     } catch (e) { return { enabled: false, sessions: [] }; }
   }
 
+  function appVersion() {
+    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.0'); } catch (e) { return '1.8.0'; }
+  }
+
   function makeStatus() {
     const nat = nativeNow();
     return {
       local: true,
       platform: 'android',
+      version: appVersion(),
       spotifyConfigured: false,
       spotifyConnected: false,
       lastfmConfigured: false,
@@ -1126,16 +1385,35 @@
           const parts = customLyricsParts(own.entry.text);
           const patched = Object.assign({}, item, { syncedLyrics: parts.synced, plainLyrics: parts.plain, _confidence: 'high' });
           const shaped = shapeLyrics(patched, 'Kho của bạn');
-          if (shaped) { shaped.custom = true; shaped.customKey = own.key; shaped.confidence = 'high'; result = shaped; used = patched; }
+          if (shaped) {
+            shaped.custom = true; shaped.customKey = own.key; shaped.confidence = 'high';
+            shaped.live = false; shaped.liveVersion = false; shaped.syncReliable = true; shaped.durationDiff = 0;
+            result = shaped; used = patched;
+          }
         }
       }
       return { result, item: used };
     };
     const attachQuality = (result, usedItem, pool, fallbackItem) => {
       if (!result || !result.found || result.custom) return result;
-      const q = lyricQuality(usedItem || fallbackItem, durationNum);
+      const chosen = usedItem || fallbackItem || {};
+      const q = lyricQuality(chosen, durationNum);
       result.quality = publicQuality(q);
       if (isLowTrustQuality(q)) result.lowQuality = true;
+      // Sync reliability: a large duration mismatch (live take, edited video,
+      // sped-up clip) means fixed timestamps cannot be trusted on their own.
+      const itemDur = Number(chosen.duration) || 0;
+      let durationDiff = 0;
+      let reliable = true;
+      if (durationNum && itemDur) {
+        durationDiff = Math.round((itemDur - durationNum) * 10) / 10;
+        const tol = Math.max(8, 0.04 * durationNum);
+        if (Math.abs(durationDiff) > tol) reliable = false;
+      }
+      result.live = false;
+      result.liveVersion = false;
+      result.syncReliable = reliable;
+      result.durationDiff = durationDiff;
       if (pool) {
         if (usedItem) {
           const idKey = usedItem.id != null ? String(usedItem.id) : '';
@@ -1165,12 +1443,12 @@
     const own = customGet(artist, title);
     if (own.entry) return customTrackResult(own.entry, own.key, durationNum);
 
-    const ck = ['ly-and-2', norm(artist), norm(title), norm(album), Math.round(durationNum), 'p' + preferKey].join('|');
+    const ck = ['ly-and-3', norm(artist), norm(title), norm(album), Math.round(durationNum), 'p' + preferKey].join('|');
     if (!fresh) { const hit = memGet(ck); if (hit) return hit; }
 
     const sharedSearch = new Map();
     const pool = [];
-    let item = await findLrclibItem(artist, title, durationNum, sharedSearch, album, pool);
+    let item = await findBestItemJS(artist, title, album, durationNum, sharedSearch, pool);
     if (!item && looksLikeVideoTitle(title)) {
       // messy video title from YouTube/other apps: try parsed song phrases
       item = await findFromNoisyTitle(artist, title, durationNum, sharedSearch);
@@ -1184,6 +1462,65 @@
     const result = attachQuality(applied.result, applied.item || item, pool, item);
     memSet(ck, result);
     return result;
+  }
+
+  /* ------------------------------------------------------- self-update */
+
+  function parseAppVersion(text) {
+    const m = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(String(text || ''));
+    if (!m) return [0, 0, 0];
+    return [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0];
+  }
+
+  function versionNewer(latest, current) {
+    const a = parseAppVersion(latest);
+    const b = parseAppVersion(current);
+    for (let i = 0; i < 3; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return false;
+  }
+
+  async function handleUpdateCheck(query) {
+    const force = String((query && query.get('force')) || '') === '1';
+    const current = appVersion();
+    const cache = lsGet('loi.android.updateCache', null);
+    const now = Date.now();
+    let rel = null;
+    if (!force && cache && cache.data && now - Number(cache.at || 0) < 6 * 3600 * 1000) {
+      rel = cache.data;
+    } else {
+      const headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'loi-android/' + current };
+      const { status, data } = await httpJson('GET', 'https://api.github.com/repos/kayce310/loi-lyrics/releases/latest', headers);
+      if (status !== 200 || !data || typeof data !== 'object' || !data.tag_name) {
+        return { ok: false, current, error: 'Không kiểm tra được bản cập nhật mới.' };
+      }
+      const assetList = Array.isArray(data.assets) ? data.assets : [];
+      const asset = assetList.find((a) => a && a.name === 'LoiBaiHat-android.apk');
+      const url = String((asset && asset.browser_download_url) || '');
+      if (!asset || !url.startsWith('https://github.com/kayce310/loi-lyrics/releases/download/')) {
+        return { ok: false, current, error: 'Bản phát hành mới chưa có tệp LoiBaiHat-android.apk.' };
+      }
+      const digest = String(asset.digest || '');
+      rel = {
+        tag: String(data.tag_name || ''),
+        version: String(data.tag_name || '').replace(/^[vV]/, ''),
+        name: String(data.name || data.tag_name || ''),
+        notes: String(data.body || '').trim().slice(0, 800),
+        pageUrl: String(data.html_url || 'https://github.com/kayce310/loi-lyrics/releases/latest'),
+        publishedAt: String(data.published_at || ''),
+        asset: {
+          name: 'LoiBaiHat-android.apk',
+          size: Number(asset.size || 0),
+          url: url,
+          sha256: digest.toLowerCase().startsWith('sha256:') ? digest.split(':').slice(1).join(':').toLowerCase() : '',
+        },
+      };
+      lsSet('loi.android.updateCache', { at: now, data: rel });
+    }
+    return Object.assign({}, rel, {
+      ok: true, current, latest: rel.version, available: versionNewer(rel.version, current),
+    });
   }
 
   async function handleSearch(query) {
@@ -1256,6 +1593,7 @@
 
   async function route(method, pathname, query, payload) {
     if (pathname === '/api/status') return { status: 200, body: makeStatus() };
+    if (pathname === '/api/update/check') return { status: 200, body: await handleUpdateCheck(query) };
 
     if (pathname === '/api/config') {
       if (method === 'GET') {
@@ -1412,6 +1750,26 @@
     // allowed to read (messages / social apps are never included).
     supportedApps() {
       try { return JSON.parse((N.supportedMusicApps && N.supportedMusicApps()) || '[]'); } catch (e) { return []; }
+    },
+    startUpdate(update) {
+      const info = update || {};
+      const asset = info.asset || {};
+      const url = String(asset.url || '');
+      const sha = String(asset.sha256 || '');
+      if (!N.installUpdate || !/^https:\/\/github\.com\/kayce310\/loi-lyrics\/releases\/download\//.test(url)) {
+        try { if (N.openExternal) N.openExternal(info.pageUrl || 'https://github.com/kayce310/loi-lyrics/releases/latest'); } catch (e) { /* ignore */ }
+        if (window.LoiHooks && window.LoiHooks.onUpdateStatus) {
+          window.LoiHooks.onUpdateStatus({ state: 'error', message: 'Không bắt đầu được cập nhật trong app — đã mở trang tải bản mới.' });
+        }
+        return;
+      }
+      try {
+        N.installUpdate(url, sha);
+      } catch (e) {
+        if (window.LoiHooks && window.LoiHooks.onUpdateStatus) {
+          window.LoiHooks.onUpdateStatus({ state: 'error', message: 'Không bắt đầu được cập nhật.' });
+        }
+      }
     },
   };
 

@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Package visibility (Android 11+): used only to label music apps and
@@ -74,6 +75,14 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Exposes the downloaded update APK to the system package installer via
+             a temporary read grant (never to other apps). -->
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="app.loi.lyrics.updatefile"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- Lets Lời read the title/artist/artwork/play state of music apps and
              browsers that are playing on the phone (Spotify, YouTube Music,

@@ -57,7 +57,7 @@
 ### Synced lyrics and accuracy
 
 - **Synced lyrics from [LRCLIB](https://lrclib.net)** — auto-scroll with the line being sung highlighted; the UI palette follows the album art.
-- **Automatic confirmation before showing lyrics** — lyrics are shown only when title, artist and duration agree; when evidence is weak, Lời bài hát says "no lyrics found" and offers alternatives (re-listen to identify the song, add your own lyrics, search another version…) instead of showing another song's lyrics.
+- **Automatic confirmation before showing lyrics** — lyrics are shown only when title, artist and duration agree; when evidence is weak, Lời bài hát says "no lyrics found" and offers alternatives (re-listen to identify the song, add your own lyrics, search another version…) instead of showing another song's lyrics. When the matched lyrics agree on title + artist but the duration differs a lot (edited video, sped-up clip, live take without a matching entry), lyrics open as plain text with a notice and a **Vẫn bật đồng bộ** ("Sync anyway") button instead of auto-highlighting the wrong lines.
 - **The right lyric version, not just the first hit** (Windows and Android) — LRCLIB can hold many uploads for one song (studio, live, remix, truncated). Lời bài hát scores every candidate by timestamp coverage, unusual gaps, line density, edition tags (live/remix/cover) and duration fit, so the complete, trustworthy version wins. The **Đổi bản lời (N)** ("Change lyric version") button lists the alternatives, remembers your choice per song, and shows a clear warning when the active version looks incomplete or mis-synced.
 - **Multilingual YouTube title parsing** (Windows) — strips `(Official MV)`, `[Lyrics]`, `Clip Officiel`, `Ost. …`, splits `Artist - Song` / `Song | Artist`, K-pop/J-pop/C-pop quote styles, `VEVO` and `- Topic` channels…
 - **YouTube playlist / compilation videos** (Windows) — for long videos without lyrics of their own, Lời bài hát finds the video (title + channel + duration), reads the timestamped tracklist in its description, shows the song at the current position and switches automatically when the video moves on (also when seeking back).
@@ -88,6 +88,7 @@
 
 - Dark glass UI, colours derived from album art; *Recent* history with thumbnails; full-screen **focus mode**; respects `prefers-reduced-motion`.
 - **One `LoiBaiHat.exe`** for Windows — no installation or Python required; or run it from source.
+- **In-app self-update (Windows and Android)** — on launch the app checks GitHub Releases for a newer build and shows an **Cập nhật ngay** ("Update now") button (also available under *Cập nhật ứng dụng* in Settings). The Windows build downloads `LoiBaiHat.exe`, verifies its size and SHA-256, replaces the running file and restarts itself; the Android build downloads `LoiBaiHat-android.apk`, verifies SHA-256 and opens the system installer to update in place. Your data, own lyrics and granted permissions are kept; a source checkout simply opens the Releases page.
 - **Installable as an app (PWA)** in Edge/Chrome with "Find lyrics" and "Focus mode" shortcuts.
 
 ## Screenshots
@@ -106,6 +107,7 @@
 1. Double-click to run — the app opens in its own window (Edge/Chrome in app mode); nothing to install.
 2. Requires Windows 10/11. Python is not needed for the `.exe`.
 3. On first launch Windows SmartScreen may warn because the file is not code-signed — click **More info → Run anyway**.
+4. When a new version is out, the app notifies you and updates itself in place (downloads `LoiBaiHat.exe` from GitHub Releases, verifies SHA-256, swaps the file and restarts — no manual download needed); *Cập nhật ứng dụng* in Settings also has check/update buttons.
 
 To start Lời bài hát with Windows: press `Win + R`, type `shell:startup`, and drop a shortcut to `LoiBaiHat.exe` into that folder.
 
@@ -117,7 +119,7 @@ To start Lời bài hát with Windows: press `Win + R`, type `shell:startup`, an
 2. Open **Lời bài hát**. To use *Identify songs*: open **Settings** (gear) and paste an AudD token (free trial available at [dashboard.audd.io](https://dashboard.audd.io/)), then tap **Save**.
 3. Grant **Microphone** (identify songs), **Display over other apps** (for *Float lyrics*) and **Notification access** (for *Automatic lyrics from phone playback*) when asked. The app is still useful without them: search, your own lyrics and focus mode all work.
 
-> **Updating:** Android builds since 1.6.0 share the same package (`app.loi.lyrics`) and signing key, so installing a newer APK over an older one keeps your AudD token, own lyrics, recent history and granted permissions. Version 1.7.0 renames the display name to **Lời bài hát** (installer file `LoiBaiHat-android.apk`) and adds trust-based lyric version selection with the **Đổi bản lời** picker on Windows and Android. If the home screen shows **“Cấp lại quyền tự nhận nhạc”** after an update, tap it and toggle **Lời bài hát** off and on under Notification access — no uninstall needed.
+> **Updating:** Android builds since 1.6.0 share the same package (`app.loi.lyrics`) and signing key, so installing a newer APK over an older one keeps your AudD token, own lyrics, recent history and granted permissions. Since 1.8.0 the app checks for a newer release itself and offers **Cập nhật ngay** (or Settings → *Cập nhật ứng dụng*): it downloads `LoiBaiHat-android.apk`, verifies SHA-256 and opens Android's package installer — on first use Android may ask you to allow **installing unknown apps** for Lời bài hát (the app opens the right settings page and continues when you come back), then you just tap **Install**. You can still download releases manually if you prefer. The display name is **Lời bài hát** (installer file `LoiBaiHat-android.apk`). If the home screen shows **“Cấp lại quyền tự nhận nhạc”** after an update, tap it and toggle **Lời bài hát** off and on under Notification access — no uninstall needed.
 
 ### Run from source (Windows)
 
@@ -194,12 +196,13 @@ On Android, the system **Back** button closes an open dialog first and then send
 | "Float lyrics" does nothing (Android) | The first tap opens the system setting: allow **Display over other apps** for **Lời bài hát** and come back — the overlay appears automatically. |
 | Several browser tabs are playing (Windows) | Each tab appears separately under **Playing sources** (`Edge (1)`, `Edge (2)`…); sources with hidden titles are ranked last in automatic mode. |
 | Home screen shows “Cấp lại quyền tự nhận nhạc” after an Android update | Tap it and toggle **Lời bài hát** off and on under Notification access — no uninstall needed. |
+| In-app update fails or cannot download | Check your connection and tap **Thử lại** (Retry). On Android, if the app asks you to allow “installing unknown apps”, enable it for **Lời bài hát** and come back. If it still fails, download the new file manually from the Releases page — your data and granted permissions are kept. |
 | Spotify reports a Redirect URI error (Windows) | Make sure the Redirect URI in the Spotify Dashboard matches the one shown in Settings (use **Copy**). If you change the port, update the URI in the Dashboard as well. |
 
 ## Privacy
 
 - **Local first** — the Windows build only listens on `127.0.0.1`; the Android build has no server at all. No telemetry, no ads, no accounts.
-- **Network requests only when needed** — title, artist and duration to LRCLIB (and NetEase if enabled on Windows); video title, channel and duration to YouTube for videos of 10+ minutes without lyrics to read the public description (Windows); the 8-second audio clip to AudD when you ask for recognition; data to Spotify/Last.fm when you connect them.
+- **Network requests only when needed** — title, artist and duration to LRCLIB (and NetEase if enabled on Windows); video title, channel and duration to YouTube for videos of 10+ minutes without lyrics to read the public description (Windows); the 8-second audio clip to AudD when you ask for recognition; data to Spotify/Last.fm when you connect them; requests to GitHub Releases when checking for or downloading an update (no song data or tokens are sent).
 - **Data on your device** — Windows: your lyrics in `data/custom-lyrics.json`, tokens in `config.json`, lyrics cache in `data/` (`%APPDATA%\Loi` for the `.exe`); lyric version choices live in the browser's `localStorage`. Android: token, lyrics library, recent history and lyric version choices live in the app's private storage. Tokens are never sent anywhere except the service they belong to and are never embedded in the APK.
 - **Android privacy** — Android's "Notification access" switch is app-wide, but Lời bài hát **never reads notification content**: it does not listen to notifications and only reads media sessions (title, artist, artwork, play state) of music apps and browsers; messages and social apps (Facebook, Zalo, Messenger, TikTok, Telegram, Gmail…) are skipped before any data is read. The microphone is captured directly with Android's `MediaRecorder` and only sent to AudD when you ask to identify a song.
 - **Audio** — the 8-second clip is sent to AudD for recognition only and is not stored; the temporary recording (WAV on Windows, `.m4a` on Android) is deleted right after upload.
@@ -240,8 +243,8 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **56 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`): title parsing, lyrics auto-confirmation, trust-based lyric version selection (coverage, gaps, live/remix variants, incomplete-version warnings), live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout) and the Android package (manifest, project files, `android.js` `/api/*` contract, versions).
-- **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**. The 24-case realistic YouTube/Spotify metadata set also passes **24/24** on both the Windows and Android backends.
+- **84 offline unit tests** (`tests/test_matching.py`, `tests/test_pwa.py`, `tests/test_update.py`): title parsing, lyrics auto-confirmation, trust-based lyric version selection (coverage, gaps, live/remix variants, incomplete-version warnings), live recordings, source preference, generic-title page detection (NhacCuaTui, TikTok, Facebook…), own lyrics library (including songs opened by `id`), NetEase, playlist tracklists, PKCE, the PWA layer (manifest, service worker, MIME, mobile layout), the Android package (manifest, project files, `android.js` `/api/*` contract, versions) and in-app self-update (version comparison, download size/SHA-256 verification, Windows/Android install flow, UI wiring to the update endpoints).
+- **Live QA corpus of 90 cases** (`tests/qa_live.py` + `tests/corpus.json`): 84 songs in 18 languages, 5 negative controls that must not match and 1 song with no data, using realistic YouTube titles, channels and durations. Latest run: **90/90 passed**. The 24-case realistic YouTube/Spotify metadata set also passes **24/24** on both the Windows and Android backends. Randomized QA on real YouTube/Spotify data (3 seeds × 40 samples per source via `random_qa.py`) found no wrong-song matches; remaining misses are compilations, karaoke/beat videos or covers with no LRCLIB lyrics.
 - **CI** — [`.github/workflows/build.yml`](.github/workflows/build.yml) runs two jobs: `build` (Windows: unit tests, `LoiBaiHat.exe`) and `build-android` (Ubuntu + JDK 17 + Android SDK: `LoiBaiHat-android.apk`); pushing a `v*` tag attaches both files to the GitHub Release.
 
 ## Project structure

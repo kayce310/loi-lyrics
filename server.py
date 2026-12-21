@@ -52,6 +52,7 @@ CONFIG_PATH = APP_HOME / "config.json"
 PS_SCRIPT = RES_ROOT / "scripts" / "now-playing.ps1"
 RECORD_SCRIPT = RES_ROOT / "scripts" / "record-loopback.ps1"
 USER_AGENT = "loi/1.0 (local now-playing lyrics app)"
+APP_VERSION = "1.8.0"
 
 HOST = os.environ.get("HOST") or "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT") or 4783)
@@ -472,6 +473,7 @@ def sources_status(port):
     spotify_creds = bool(cfg["spotify"]["clientId"])
     return {
         "local": os.name == "nt",
+        "version": APP_VERSION,
         "spotifyConfigured": spotify_creds,
         "spotifyConnected": bool(spotify_creds and auth and auth.get("refresh_token")),
         "lastfmConfigured": bool(cfg["lastfm"]["apiKey"] and cfg["lastfm"]["username"]),
@@ -809,8 +811,7 @@ def lrclib_get_by_id(track_id):
 
 
 def lrclib_search(q):
-    status, data = http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": q}))
-    return data if status == 200 and isinstance(data, list) else []
+    return lrclib_search_params({"q": q})
 
 
 def artist_sim(a, b):
@@ -863,6 +864,63 @@ def title_variants(title, artist):
     return out or [set(norm(title).split())]
 
 
+def _title_match_info(item_title, item_artist, title, artist):
+    """Best title-variant comparison plus token-set extras for that pair.
+
+    ``extraItem`` counts words on the LRCLIB title that are absent from the
+    query title; ``extraQuery`` is the reverse. That distinction matters: a
+    candidate with extra meaningful words ("Có cơn đau quên đặt tên" for
+    "Quên đặt tên") is usually another song, while a longer noisy query that
+    contains a shorter LRCLIB title is fine.
+    """
+    it_variants = title_variants(item_title, item_artist)
+    nt_variants = title_variants(title, artist)
+    if not it_variants or not nt_variants:
+        return None
+    best = None
+    for it in it_variants:
+        for nt in nt_variants:
+            j, c = set_similarity(it, nt)
+            e = it == nt
+            key = (1 if e else 0, round(j, 6), round(c, 6))
+            if best is None or key > best[0]:
+                best = (key, e, j, c, len(set(it) - set(nt)), len(set(nt) - set(it)))
+    _, exact, jacc, contain, extra_it, extra_nt = best
+    return {
+        "itVariants": it_variants, "ntVariants": nt_variants,
+        "exact": exact, "jacc": jacc, "contain": contain,
+        "extraItem": extra_it, "extraQuery": extra_nt,
+    }
+
+
+def _title_acceptable(info, artist_match, strict=False):
+    """Whether a compared title is safe to treat as the same song."""
+    if not info:
+        return False
+    if info["exact"]:
+        return True
+    jacc, contain = info["jacc"], info["contain"]
+    extra_it, extra_nt = info["extraItem"], info["extraQuery"]
+    if strict:
+        if jacc < 0.9:
+            return False
+        # a longer LRCLIB title with 2+ extra meaningful words is another song
+        if extra_nt == 0 and extra_it >= 2 and jacc < 0.95:
+            return False
+        return True
+    if artist_match:
+        if extra_nt == 0 and extra_it >= 2 and jacc < 0.78:
+            return False
+        if jacc >= 0.45:
+            return True
+        if contain >= 0.85 and extra_it == 0:
+            return True
+        return False
+    if extra_nt == 0 and extra_it >= 2 and jacc < 0.78:
+        return False
+    return jacc >= 0.55 or (contain >= 0.9 and min(len(v) for v in info["itVariants"]) >= 2)
+
+
 # ---- Lyric-version trust -------------------------------------------------
 # LRCLIB often holds many user-submitted entries for the same song: official
 # studio lyrics, live sessions, remixes, plus partial / badly synced uploads.
@@ -878,7 +936,7 @@ VARIANT_LIVE_RE = re.compile(
     r"(?i)\b(live|concert|unplugged|in\s+concert|on\s+stage|live\s+at|live\s+from|"
     r"live\s+session|studio\s+live\s+session|en\s+vivo|ao\s+vivo)\b")
 VARIANT_REMIX_RE = re.compile(
-    r"(?i)\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|"
+    r"(?i)\b(remix|rmx|mashup|bootleg|vinahouse|nonstop|lofi|lo-fi|sped\s*up|speed(?:\s*up)?|"
     r"nightcore|slowed|extended\s+mix|club\s+mix)\b")
 VARIANT_COVER_RE = re.compile(
     r"(?i)\b(cover|karaoke|parody|instrumental|piano\s+version|music\s+box|lullaby)\b")
@@ -1005,11 +1063,12 @@ def is_low_trust_quality(q):
     if not q or not q.get("hasSynced"):
         return False
     cov = q.get("coverage")
+    score = q.get("score", 0.0)
     if cov is not None and cov < 0.62:
         return True
-    if q.get("longGaps", 0) >= 2 and q.get("score", 0.0) < 3.0:
-        return True
-    if cov is not None and cov < 0.72 and q.get("score", 0.0) < 3.6:
+    # Long instrumental breaks are legitimate in slow songs; only warn when
+    # they come together with a low trust score and lyrics ending early.
+    if cov is not None and cov < 0.78 and (q.get("longGaps") or 0) >= 2 and score < 2.6:
         return True
     return False
 
@@ -1036,28 +1095,14 @@ def score_item(item, artist, title, duration):
     similarity we would happily show lyrics of a totally different song,
     which is worse than showing nothing.
     """
-    query_title = clean_query_title(title) or title
-    it_variants = title_variants(item.get("trackName"), item.get("artistName"))
-    nt_variants = title_variants(title, artist)
-    if not it_variants or not nt_variants:
+    info = _title_match_info(item.get("trackName"), item.get("artistName"), title, artist)
+    if not info:
         return None
-    exact, jacc, contain = False, 0.0, 0.0
-    for it in it_variants:
-        for nt in nt_variants:
-            j, c = set_similarity(it, nt)
-            e = it == nt
-            if (e, j, c) > (exact, jacc, contain):
-                exact, jacc, contain = e, j, c
+    exact, jacc = info["exact"], info["jacc"]
     a_sim = artist_sim(norm(artist), norm(item.get("artistName")))
     artist_match = bool(norm(artist)) and a_sim >= 0.6
 
-    if exact:
-        title_ok = True
-    elif artist_match:
-        title_ok = jacc >= 0.34 or contain >= 0.85
-    else:
-        title_ok = jacc >= 0.55 or (contain >= 0.9 and min(len(v) for v in it_variants) >= 2)
-    if not title_ok:
+    if not _title_acceptable(info, artist_match, strict=False):
         return None
 
     score = 5.0 if exact else 4.0 * jacc
@@ -1105,17 +1150,10 @@ def verify_match(item, artist, title, duration):
                            alias / slightly misspelled artist names while
                            rejecting covers and unrelated songs with one title.
     """
-    it_variants = title_variants(item.get("trackName"), item.get("artistName"))
-    nt_variants = title_variants(title, artist)
-    if not it_variants or not nt_variants:
+    info = _title_match_info(item.get("trackName"), item.get("artistName"), title, artist)
+    if not info:
         return None
-    exact, jacc, contain = False, 0.0, 0.0
-    for it in it_variants:
-        for nt in nt_variants:
-            j, c = set_similarity(it, nt)
-            e = it == nt
-            if (e, j, c) > (exact, jacc, contain):
-                exact, jacc, contain = e, j, c
+    exact, jacc, contain = info["exact"], info["jacc"], info["contain"]
 
     state, _ = artist_state(artist, item)
     synced = bool(item.get("syncedLyrics"))
@@ -1125,11 +1163,11 @@ def verify_match(item, artist, title, duration):
     diff = abs(item_dur - float(duration)) if has_dur else None
 
     if state == "match":
-        if not (exact or jacc >= 0.34 or contain >= 0.85):
+        if not _title_acceptable(info, True, strict=False):
             return None
         confidence = "high" if (exact or jacc >= 0.75 or contain >= 0.95) else "medium"
     else:
-        if not (exact or jacc >= 0.9):
+        if not _title_acceptable(info, False, strict=True):
             return None
         if not (synced or instrumental):
             return None
@@ -1408,6 +1446,23 @@ def split_title_parts(title):
     return parts
 
 
+def _channel_part_sim(channel, part):
+    """Similarity between the channel and one title part used as artist.
+
+    Substring matching is fine for short artist aliases, but a long title part
+    that merely contains the channel name (``SPEED BY BBEATZ``) must not be
+    mistaken for the artist label itself.
+    """
+    nc, np = norm(channel), norm(part)
+    if not nc or not np:
+        return 0.0
+    if nc == np or nc.replace(" ", "") == np.replace(" ", ""):
+        return 1.0
+    if len(np.split()) > len(nc.split()) + 2:
+        return 0.0
+    return artist_sim(nc, np)
+
+
 def lyrics_candidates(artist, title):
     """Ordered (artist, title) readings of a track, most plausible first."""
     raw_artist = (artist or "").strip()
@@ -1441,7 +1496,7 @@ def lyrics_candidates(artist, title):
     if channel_specific:
         best_sim, best_i = 0.0, None
         for i, part in enumerate(parts):
-            sim = artist_sim(norm(channel), norm(part))
+            sim = _channel_part_sim(channel, part)
             if sim > best_sim:
                 best_sim, best_i = sim, i
         if best_sim >= 0.6:
@@ -1645,6 +1700,20 @@ def reading_bonus(channel, artist, title):
     return bonus
 
 
+def _reading_support(read_pool):
+    """Number of distinct verified LRCLIB entries found for one reading."""
+    keys = set()
+    for entry in read_pool or ():
+        it = entry[1] if isinstance(entry, tuple) and len(entry) == 2 else entry
+        if not isinstance(it, dict):
+            continue
+        key = it.get("id")
+        if key is None:
+            key = (it.get("trackName"), it.get("artistName"), it.get("duration"))
+        keys.add(key)
+    return len(keys)
+
+
 def find_best_item(artist, title, album, duration, pool=None):
     """Try every plausible reading of the track and keep the best match.
 
@@ -1655,16 +1724,37 @@ def find_best_item(artist, title, album, duration, pool=None):
     candidates = lyrics_candidates(artist, title)
     search_cache = {}
     best, best_total = None, 0.0
+    best_artist_n, best_title_n = "", ""
+    best_support = 0
     for idx, (cand_artist, cand_title) in enumerate(candidates[:8]):
+        read_pool = []
         item, score = find_lrclib_item(cand_artist, cand_title, album, duration, search_cache,
-                                       pool=pool, reading=(cand_artist, cand_title))
+                                       pool=read_pool, reading=(cand_artist, cand_title))
+        if pool is not None:
+            pool.extend(read_pool)
         if not item:
             continue
         total = score + reading_bonus(channel, cand_artist, cand_title)
-        if total > best_total:
+        ca_n, ct_n = norm(cand_artist), norm(cand_title)
+        support = _reading_support(read_pool)
+        take = total > best_total
+        # When a reading and its reverse (roles swapped) both verify, a single
+        # LRCLIB upload with swapped title/artist fields can out-score a real
+        # song's entries. On close scores, trust the reading corroborated by
+        # more distinct verified entries.
+        if best is not None and ca_n == best_title_n and ct_n == best_artist_n:
+            if total > best_total + 2.5:
+                take = True
+            elif total < best_total - 2.5:
+                take = False
+            else:
+                take = (support, total) > (best_support, best_total)
+        if take:
             best = dict(item)
             best["_reading"] = (cand_artist, cand_title)
             best_total = total
+            best_artist_n, best_title_n = ca_n, ct_n
+            best_support = support
         # Cannot do much better than a synced, exact, duration-matched hit
         # whose artist is the channel itself.
         if idx == 0 and score >= 11.0 and not is_generic_artist(channel) and reading_bonus(channel, cand_artist, cand_title) >= 0.5:
@@ -1813,6 +1903,13 @@ def find_from_noisy_title(artist, raw_title, duration, search_cache=None):
                 continue  # a song cannot be longer than the playing video/session
             a_sim = max(artist_sim(norm(artist), norm(item.get("artistName"))),
                         artist_sim(norm(primary_artist(artist)), norm(item.get("artistName"))))
+            meaningful = sum(1 for tok in t_tokens
+                             if len(tok) > 1 and not tok.isdigit() and tok not in GENERIC_TITLE_WORDS)
+            # A short coincidental phrase inside a messy title ("SAY MY NAME",
+            # "Kiss N Tell"...) is only trusted when the artist also matches;
+            # otherwise require a distinctive multi-word title.
+            if a_sim < 0.6 and meaningful < 4:
+                continue
             score = min(8, len(t_tokens)) + a_sim * 4 + max(0.0, 1.5 - 0.06 * order)
             if duration:
                 score += max(0.0, 1 - abs(float(duration) - item_dur) / max(1.0, float(duration))) * 0.5
@@ -2578,7 +2675,7 @@ def handle_lyrics(query):
     ne_flag = "ne" if load_config()["netease"]["enabled"] else "-"
     prefer_id = (query.get("prefer") or "").strip()
     prefer_key = prefer_id if prefer_id.isdigit() else ""
-    key = "|".join(["lr14", str(int(custom_version().split("-")[0] or 0)),
+    key = "|".join(["lr15", str(int(custom_version().split("-")[0] or 0)),
                     str(int(custom_version().split("-")[-1] or 0)), ne_flag,
                     norm(artist), norm(title), norm(album), str(round(duration_num)),
                     "p" + prefer_key])
@@ -2802,12 +2899,14 @@ def find_live_variant(item, artist, title, duration):
 
 
 def live_metadata(live_playing, live_version, item_dur, video_dur):
+    """Sync reliability: a large duration mismatch (live take, edited video,
+    sped-up clip…) means fixed timestamps cannot be trusted on their own."""
     diff = 0.0
     reliable = True
     if video_dur and item_dur:
         diff = float(item_dur) - float(video_dur)
         tol = max(8.0, 0.04 * float(video_dur))
-        if live_playing and abs(diff) > tol:
+        if abs(diff) > tol:
             reliable = False
     return {
         "live": bool(live_playing),
@@ -3036,6 +3135,253 @@ def spotify_exchange_code(code, port, verifier=""):
 
 
 # --------------------------------------------------------------------------
+# Self-update (GitHub Releases)
+# --------------------------------------------------------------------------
+# Checks the latest public release of kayce310/loi-lyrics, downloads the
+# LoiBaiHat.exe asset to %APPDATA%\Loi\update, verifies its size and SHA-256
+# (when GitHub provides the digest), then a tiny detached PowerShell helper
+# swaps the running exe after this process exits and starts the new one with
+# LOI_NO_OPEN=1 so the open app window can simply reload itself.
+
+REPO_RELEASES_API = "https://api.github.com/repos/kayce310/loi-lyrics/releases/latest"
+UPDATE_ASSET_NAME = "LoiBaiHat.exe"
+UPDATE_DOWNLOAD_PREFIX = "https://github.com/kayce310/loi-lyrics/releases/download/"
+UPDATE_CHECK_TTL = 6 * 3600
+_update_lock = threading.Lock()
+_update_cache = {"at": 0.0, "release": None}
+_update_job = {"state": "idle", "percent": 0, "version": "", "message": "", "error": "", "file": None}
+
+UPDATE_PS1 = r"""param([int]$OldPid,[string]$NewFile,[string]$Target)
+try { Wait-Process -Id $OldPid -Timeout 25 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 500
+$ok = $false
+for ($i = 0; $i -lt 60; $i++) {
+    try {
+        Copy-Item -LiteralPath $NewFile -Destination $Target -Force -ErrorAction Stop
+        $ok = $true
+        break
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
+}
+try { Remove-Item -LiteralPath $NewFile -Force -ErrorAction SilentlyContinue } catch {}
+if ($ok) { $env:LOI_NO_OPEN = '1' }
+# Nếu ghi đè thất bại (thư mục chỉ đọc, antivirus…), tệp cũ vẫn còn nguyên và
+# được mở lại để ứng dụng không biến mất.
+try { Start-Process -FilePath $Target } catch {}
+try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
+"""
+
+
+def parse_app_version(text):
+    m = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(text or ""))
+    if not m:
+        return None
+    return tuple(int(x or 0) for x in m.groups())
+
+
+def latest_release(force=False):
+    now = time.time()
+    with _update_lock:
+        cached = _update_cache.get("release")
+        if not force and cached is not None and now - _update_cache.get("at", 0) < UPDATE_CHECK_TTL:
+            return cached
+    req = urllib.request.Request(REPO_RELEASES_API, headers={
+        "User-Agent": f"LoiBaiHat/{APP_VERSION}",
+        "Accept": "application/vnd.github+json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=12) as res:
+            data = json.loads(res.read().decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError("Không kiểm tra được bản cập nhật mới.") from exc
+    if not isinstance(data, dict) or not data.get("tag_name"):
+        raise RuntimeError("Phản hồi cập nhật không hợp lệ.")
+    tag = str(data.get("tag_name") or "").strip()
+    asset = None
+    for a in data.get("assets") or []:
+        if isinstance(a, dict) and a.get("name") == UPDATE_ASSET_NAME:
+            asset = a
+            break
+    if not asset:
+        raise RuntimeError("Bản phát hành mới chưa có tệp LoiBaiHat.exe.")
+    url = str(asset.get("browser_download_url") or "")
+    if not url.startswith(UPDATE_DOWNLOAD_PREFIX):
+        raise RuntimeError("Liên kết tải bản cập nhật không hợp lệ.")
+    digest = str(asset.get("digest") or "")
+    sha256 = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
+    release = {
+        "tag": tag,
+        "version": tag.lstrip("vV"),
+        "name": str(data.get("name") or tag),
+        "notes": str(data.get("body") or "").strip()[:800],
+        "pageUrl": str(data.get("html_url") or "https://github.com/kayce310/loi-lyrics/releases/latest"),
+        "publishedAt": str(data.get("published_at") or ""),
+        "asset": {
+            "name": UPDATE_ASSET_NAME,
+            "size": int(asset.get("size") or 0),
+            "url": url,
+            "sha256": sha256,
+        },
+    }
+    with _update_lock:
+        _update_cache["release"] = release
+        _update_cache["at"] = now
+    return release
+
+
+def handle_update_check(query=None):
+    force = str((query or {}).get("force") or "") == "1"
+    try:
+        rel = latest_release(force)
+    except Exception as exc:
+        return {"ok": False, "current": APP_VERSION, "error": str(exc) or "Không kiểm tra được bản cập nhật."}
+    cur = parse_app_version(APP_VERSION) or (0,)
+    lat = parse_app_version(rel.get("version")) or (0,)
+    out = dict(rel)
+    out.update({"ok": True, "current": APP_VERSION, "latest": rel.get("version"), "available": lat > cur})
+    return out
+
+
+def _download_update_asset(rel):
+    asset = rel.get("asset") or {}
+    url = str(asset.get("url") or "")
+    expected_size = int(asset.get("size") or 0)
+    expected_sha = str(asset.get("sha256") or "").lower()
+    update_dir = APP_HOME / "update"
+    target = update_dir / UPDATE_ASSET_NAME
+    tmp = update_dir / (UPDATE_ASSET_NAME + ".download")
+    try:
+        update_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        req = urllib.request.Request(url, headers={"User-Agent": f"LoiBaiHat/{APP_VERSION}"})
+        hasher = hashlib.sha256()
+        done = 0
+        with urllib.request.urlopen(req, timeout=60) as res, open(tmp, "wb") as fh:
+            total = int(res.headers.get("Content-Length") or expected_size or 0)
+            while True:
+                chunk = res.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                hasher.update(chunk)
+                done += len(chunk)
+                pct = min(99, int(done * 100 / total)) if total else 0
+                with _update_lock:
+                    _update_job["percent"] = pct
+        actual_size = tmp.stat().st_size
+        if expected_size and actual_size != expected_size:
+            raise RuntimeError("Tệp cập nhật tải về không đủ dung lượng.")
+        if actual_size < 1024 * 1024:
+            raise RuntimeError("Tệp cập nhật quá nhỏ.")
+        if expected_sha and hasher.hexdigest().lower() != expected_sha:
+            raise RuntimeError("Mã kiểm tra SHA-256 của bản cập nhật không khớp.")
+        with open(tmp, "rb") as f:
+            if f.read(2) != b"MZ":
+                raise RuntimeError("Tệp cập nhật không phải ứng dụng Windows hợp lệ.")
+        try:
+            if target.exists():
+                target.unlink()
+        except Exception:
+            pass
+        tmp.replace(target)
+        with _update_lock:
+            _update_job.update({
+                "state": "ready", "percent": 100, "version": rel.get("version") or "",
+                "message": "", "error": "", "file": str(target),
+            })
+    except Exception as exc:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        with _update_lock:
+            _update_job.update({
+                "state": "error", "percent": 0, "file": None,
+                "error": str(exc) or "Tải bản cập nhật thất bại.",
+            })
+
+
+def handle_update_install():
+    if not FROZEN:
+        page = "https://github.com/kayce310/loi-lyrics/releases/latest"
+        try:
+            page = latest_release(False).get("pageUrl") or page
+        except Exception:
+            pass
+        return {
+            "ok": False, "error": "dev-mode", "pageUrl": page,
+            "message": "Bản chạy từ mã nguồn — mở trang Releases để tải bản mới.",
+        }
+    try:
+        rel = latest_release(False)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc) or "Không kiểm tra được bản cập nhật."}
+    cur = parse_app_version(APP_VERSION) or (0,)
+    lat = parse_app_version(rel.get("version")) or (0,)
+    if lat <= cur:
+        return {"ok": False, "error": "up-to-date", "message": "Bạn đang dùng bản mới nhất."}
+    with _update_lock:
+        if _update_job.get("state") == "downloading":
+            return {"ok": True, "already": True}
+        _update_job.update({
+            "state": "downloading", "percent": 0, "version": rel.get("version") or "",
+            "message": "", "error": "", "file": None,
+        })
+    threading.Thread(target=_download_update_asset, args=(dict(rel),), daemon=True).start()
+    return {"ok": True}
+
+
+def handle_update_progress():
+    with _update_lock:
+        st = dict(_update_job)
+    st.pop("file", None)
+    return {
+        "ok": True, "state": st.get("state") or "idle", "percent": st.get("percent") or 0,
+        "version": st.get("version") or "", "message": st.get("message") or "",
+        "error": st.get("error") or "", "current": APP_VERSION,
+    }
+
+
+def handle_update_apply():
+    if not FROZEN:
+        return {
+            "ok": False, "error": "dev-mode",
+            "message": "Bản chạy từ mã nguồn không tự ghi đè được — hãy tải bản mới trên GitHub.",
+        }
+    with _update_lock:
+        st = dict(_update_job)
+    if st.get("state") != "ready" or not st.get("file"):
+        return {"ok": False, "error": "not-ready", "message": "Bản cập nhật chưa tải xong."}
+    new_file = Path(st["file"])
+    if not new_file.is_file():
+        return {"ok": False, "error": "missing-file", "message": "Không tìm thấy tệp cập nhật."}
+    target = Path(sys.executable).resolve()
+    script = APP_HOME / "update" / "apply-update.ps1"
+    try:
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(UPDATE_PS1, encoding="utf-8-sig")
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", str(script), "-OldPid", str(os.getpid()), "-NewFile", str(new_file), "-Target", str(target)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=flags, close_fds=True,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": str(exc) or "Không khởi động được trình cập nhật."}
+    with _update_lock:
+        _update_job["state"] = "applying"
+    threading.Timer(1.0, lambda: os._exit(0)).start()
+    return {"ok": True, "restarting": True}
+
+
+# --------------------------------------------------------------------------
 # HTTP server
 # --------------------------------------------------------------------------
 
@@ -3136,6 +3482,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(custom_handle_get(query))
             if path == "/api/status":
                 return self.send_json(sources_status(self.port))
+            if path == "/api/update/check":
+                return self.send_json(handle_update_check(query))
+            if path == "/api/update/progress":
+                return self.send_json(handle_update_progress())
             if path == "/api/config":
                 if not self.is_loopback():
                     return self.send_json({"error": "Chỉ chỉnh được cài đặt từ chính máy này."}, 403)
@@ -3212,6 +3562,14 @@ class Handler(BaseHTTPRequestHandler):
                 if payload is None:
                     return self.send_json({"ok": False, "error": "Dữ liệu không hợp lệ."}, 400)
                 return self.send_json(custom_handle_delete(payload))
+            if parsed.path == "/api/update/install":
+                if not self.is_loopback():
+                    return self.send_json({"ok": False, "error": "Chỉ cập nhật được từ chính máy này."}, 403)
+                return self.send_json(handle_update_install())
+            if parsed.path == "/api/update/apply":
+                if not self.is_loopback():
+                    return self.send_json({"ok": False, "error": "Chỉ cập nhật được từ chính máy này."}, 403)
+                return self.send_json(handle_update_apply())
             return self.send_json({"error": "not found"}, 404)
         except Exception as exc:
             try:
@@ -3313,7 +3671,7 @@ def main():
     display_host = "127.0.0.1" if HOST in ("0.0.0.0", "::") else HOST
     url = f"http://{display_host}:{port}"
     log(f"Lời bài hát đang chạy tại {url}")
-    if FROZEN:
+    if FROZEN and os.environ.get("LOI_NO_OPEN") != "1":
         threading.Timer(0.7, lambda: open_app_window(url)).start()
     elif os.environ.get("OPEN_BROWSER") == "1":
         threading.Timer(0.6, lambda: open_app_window(url)).start()
