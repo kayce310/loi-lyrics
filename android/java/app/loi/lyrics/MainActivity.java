@@ -658,7 +658,7 @@ public class MainActivity extends Activity {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "loi-android/1.8.2");
+                conn.setRequestProperty("User-Agent", "loi-android/1.8.3");
                 conn.setRequestProperty("Accept", "application/octet-stream");
                 if (existing > 0) conn.setRequestProperty("Range", "bytes=" + existing + "-");
                 int code = conn.getResponseCode();

@@ -19,6 +19,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.util.Base64;
+import android.util.LruCache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -145,6 +146,9 @@ public class MediaSessionService extends NotificationListenerService {
             "(?i)(music|nhac|mp3|player|radio|podcast|zing|soundcloud|spotify|deezer|tidal|vlc|audiomack|nct|keeng|zingmp3)");
 
     private static final CopyOnWriteArrayList<Snap> SNAPS = new CopyOnWriteArrayList<>();
+    // Album art is base64-encoded JPEG; re-encoding it every 2 s for every
+    // controller is wasteful. Keyed by (package, title, artist, album, size).
+    private static final LruCache<String, String> ART_CACHE = new LruCache<>(96);
     private static volatile boolean enabled = false;
     private static volatile Set<String> browserCache = null;
 
@@ -311,7 +315,12 @@ public class MediaSessionService extends NotificationListenerService {
                     if (controllersChanged(now)) attach(now);
                 } catch (Exception ignored) { }
             }
-            handler.postDelayed(this, 2000);
+            // Adaptive cadence: 2 s while something is playing (position sync),
+            // slower when paused, slower still when there is no session at all.
+            boolean playing = false;
+            for (Snap s : SNAPS) { if (s.playing) { playing = true; break; } }
+            long delay = SNAPS.isEmpty() ? 10000L : (playing ? 2000L : 5000L);
+            handler.postDelayed(this, delay);
         }
     };
 
@@ -462,7 +471,16 @@ public class MediaSessionService extends NotificationListenerService {
         if (art == null) {
             try { art = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON); } catch (Exception ignored) { }
         }
-        s.art = artToDataUrl(art);
+        // Album art compression is expensive; reuse the already-encoded data URL
+        // for the same track instead of re-encoding it on every 2 s refresh.
+        String artKey = pkg + "|" + title + "|" + s.artist + "|" + s.album + "|"
+                + (art == null ? "none" : art.getWidth() + "x" + art.getHeight());
+        String artUrl = ART_CACHE.get(artKey);
+        if (artUrl == null && art != null) {
+            artUrl = artToDataUrl(art);
+            if (artUrl != null) ART_CACHE.put(artKey, artUrl);
+        }
+        s.art = artUrl;
 
         s.speed = 1.0;
         s.refAt = SystemClock.elapsedRealtime();
