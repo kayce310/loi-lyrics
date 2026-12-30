@@ -182,8 +182,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk", default=None)
     ap.add_argument("--jdk", default=None)
-    ap.add_argument("--version-name", default=props.get("versionName", "1.9.0"))
-    ap.add_argument("--version-code", default=props.get("versionCode", "10900"))
+    ap.add_argument("--version-name", default=props.get("versionName", "1.9.1"))
+    ap.add_argument("--version-code", default=props.get("versionCode", "10901"))
     args = ap.parse_args()
 
     sdk = find_sdk(args.sdk)

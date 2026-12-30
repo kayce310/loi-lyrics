@@ -414,11 +414,17 @@ class UpdateUiWiringTests(unittest.TestCase):
             "ACTION_MANAGE_UNKNOWN_APP_SOURCES", "canRequestPackageInstalls",
             # Android app-store style self-update: PackageInstaller session, not an installer intent.
             "PackageInstaller", "setAppPackageName", "INSTALL_REASON_USER",
-            "setRequireUserAction", "USER_ACTION_NOT_REQUIRED",
+            "setRequireUserAction", "USER_ACTION_NOT_REQUIRED", "USER_ACTION_REQUIRED",
             "openWrite", "session.commit(pending.getIntentSender())",
             "STATUS_PENDING_USER_ACTION", "STATUS_FAILURE_ABORTED", "MY_PACKAGE_REPLACED",
             "getPackageArchiveInfo", "getApkContentsSigners", "sameSigners", "verifyUpdateApk",
             "conn.setRequestProperty(\"Range\"",
+            # MIUI/HyperOS refuses silent sessions -> ask for the confirmation
+            # screen there; other ROMs that refuse a quiet session get one retry
+            # through the confirmation screen with the APK already verified.
+            "isXiaomiRom", "ro.miui.ui.version.name", "updateForcePrompt",
+            "updateSilentRequested", "updatePromptShown", "handleUpdateSessionFailure",
+            "askUnknownSourcesPermission", "resumePendingUpdateInstall",
         ):
             self.assertIn(needle, main_java, f"MainActivity.java missing {needle}")
         for banned in ("application/vnd.android.package-archive", "UpdateFileProvider", "FLAG_GRANT_READ_URI_PERMISSION"):
@@ -440,6 +446,29 @@ class UpdateUiWiringTests(unittest.TestCase):
             self.assertIn(needle, receiver, f"UpdateInstallReceiver.java missing {needle}")
         bridge = (java_dir / "LoiBridge.java").read_text(encoding="utf-8")
         self.assertIn("activity.startUpdateInstall(url, sha256Hex)", bridge)
+
+    def test_android_update_confirmation_fallback_for_miui_and_oem_roms(self):
+        java_dir = ROOT / "android" / "java" / "app" / "loi" / "lyrics"
+        main_java = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
+        # Xiaomi ROMs reject USER_ACTION_NOT_REQUIRED; there the session must ask
+        # for Android's normal confirmation screen instead of failing silently.
+        self.assertIn("boolean usePrompt = Build.VERSION.SDK_INT < 31 || updateForcePrompt || isXiaomiRom();", main_java)
+        self.assertIn("usePrompt\n                        ? PackageInstaller.SessionParams.USER_ACTION_REQUIRED\n                        : PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED", main_java)
+        self.assertIn("updateSilentRequested = Build.VERSION.SDK_INT >= 31 && !usePrompt;", main_java)
+        # While the confirmation screen is pending, the failure callback must know.
+        self.assertIn("act.updatePromptShown = true;", main_java)
+        # Quiet session refused before any dialog -> single retry with prompt, same APK.
+        self.assertIn("boolean retryable = updateSilentRequested && !updatePromptShown && !updateForcePrompt", main_java)
+        self.assertIn("updateForcePrompt = true;", main_java)
+        self.assertIn("if (updateApkFile != null && updateApkFile.isFile()) commitUpdateSession();", main_java)
+        # A retry for the same release reuses the already verified APK (no re-download).
+        self.assertIn("target.equals(updateTargetVersion)", main_java)
+        # The one-time Android permission step is explained in-app before opening Settings.
+        self.assertIn("Bước 1/2", main_java)
+        self.assertIn("\"Mở Cài đặt\"", main_java)
+        # Updating in place keeps data/permissions (never an uninstall / fresh-install flow).
+        for banned in ("deletePackage(", "ACTION_DELETE", "EXTRA_UNINSTALL_ALL_USERS", "clearApplicationUserData"):
+            self.assertNotIn(banned, main_java, f"update flow must not use {banned}")
 
     def test_android_check_uses_cached_release_and_install_keeps_verification(self):
         ajs = (ROOT / "android" / "web" / "android.js").read_text(encoding="utf-8")

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlarmManager;
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
@@ -102,6 +103,12 @@ public class MainActivity extends Activity {
     private volatile boolean pendingUpdateInstall = false;
     private volatile File updateApkFile = null;
     private volatile String updateTargetVersion = "";
+    // Session-state flags for the confirmation fallback: Android 12+ silently
+    // installs self-updates; if an OEM build refuses that quiet session we retry
+    // once through Android's own confirmation screen (same APK, no re-download).
+    private volatile boolean updateForcePrompt = false;
+    private volatile boolean updateSilentRequested = false;
+    private volatile boolean updatePromptShown = false;
 
     // --- floating lyrics overlay (livestream / singing) ------------------
     private WindowManager windowManager;
@@ -544,26 +551,59 @@ public class MainActivity extends Activity {
     // update on some ROMs, or the permission was revoked) it sends
     // STATUS_PENDING_USER_ACTION and UpdateInstallReceiver opens Android's own
     // confirmation dialog; the update then proceeds the same way.
+    //
+    // Xiaomi MIUI/HyperOS adds its own check that rejects silent self-update
+    // sessions ("Permission denied"), so there we ask for the normal Android
+    // confirmation screen up front. On any other ROM where a quiet session is
+    // refused before Android ever asks for confirmation, we retry once with
+    // the same APK through that confirmation screen instead of failing.
 
     private static final String UPDATE_PREFS = "loi_update";
     private static final String PREF_UPDATING_TO = "updating_to";
     private static WeakReference<MainActivity> sCurrent = new WeakReference<>(null);
 
     void startUpdateInstall(final String url, final String sha256Hex) {
+        if (url == null || !url.startsWith("https://github.com/kayce310/loi-lyrics/releases/download/")) {
+            notifyUpdateStatus("error", 0, "Liên kết cập nhật không hợp lệ.");
+            return;
+        }
+        String target = versionFromUpdateUrl(url);
         if (pendingUpdateInstall) {
             runOnUiThread(() -> commitUpdateSession());
             return;
         }
         if (updateDownloading) return;
-        if (url == null || !url.startsWith("https://github.com/kayce310/loi-lyrics/releases/download/")) {
-            notifyUpdateStatus("error", 0, "Liên kết cập nhật không hợp lệ.");
+        // The verified APK of this exact release is still in the cache (e.g. after
+        // a refused session or a denied permission): retry with it, no re-download.
+        File cached = updateApkFile;
+        if (cached != null && cached.isFile() && cached.length() >= 200 * 1024
+                && !target.isEmpty() && target.equals(updateTargetVersion)) {
+            updatePromptShown = false;
+            runOnUiThread(() -> commitUpdateSession());
             return;
         }
-        updateTargetVersion = versionFromUpdateUrl(url);
+        updateTargetVersion = target;
+        updateForcePrompt = false;
+        updateSilentRequested = false;
+        updatePromptShown = false;
         updateDownloading = true;
         Thread t = new Thread(() -> downloadUpdateApk(url, sha256Hex == null ? "" : sha256Hex.trim().toLowerCase()), "loi-update");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** True on Xiaomi phones (MIUI / HyperOS), whose package manager rejects silent self-update sessions. */
+    private static boolean isXiaomiRom() {
+        try {
+            String man = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
+            String brand = Build.BRAND == null ? "" : Build.BRAND.toLowerCase();
+            if (man.contains("xiaomi") || brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")) return true;
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object v = sp.getMethod("get", String.class).invoke(null, "ro.miui.ui.version.name");
+            return v != null && !String.valueOf(v).trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static String versionFromUpdateUrl(String url) {
@@ -658,7 +698,7 @@ public class MainActivity extends Activity {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "loi-android/1.9.0");
+                conn.setRequestProperty("User-Agent", "loi-android/1.9.1");
                 conn.setRequestProperty("Accept", "application/octet-stream");
                 if (existing > 0) conn.setRequestProperty("Range", "bytes=" + existing + "-");
                 int code = conn.getResponseCode();
@@ -822,6 +862,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Before opening Android's "install unknown apps" page, explain why it is needed. */
+    private void askUnknownSourcesPermission(boolean xiaomi) {
+        String msg = "Android chỉ cần bạn bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát một lần. "
+                + (xiaomi ? "Sau đó MIUI/HyperOS sẽ hiện màn hình xác nhận của hệ thống — "
+                          : "Sau đó app tự cài bản mới — ")
+                + "đây là cập nhật đè, không phải cài mới: token, kho lời, lịch sử và quyền đã cấp vẫn giữ nguyên.";
+        mainHandler.post(() -> {
+            try {
+                new AlertDialog.Builder(this)
+                        .setTitle("Bật quyền cài đặt bản cập nhật")
+                        .setMessage(msg)
+                        .setPositiveButton("Mở Cài đặt", (d, w) -> openUnknownSourcesSettings())
+                        .setNegativeButton("Để sau", null)
+                        .show();
+            } catch (Exception e) {
+                openUnknownSourcesSettings();
+            }
+        });
+    }
+
     /** Hands the verified APK to Android's PackageInstaller (the mechanism app stores use). */
     private void commitUpdateSession() {
         File f = updateApkFile;
@@ -831,11 +891,16 @@ public class MainActivity extends Activity {
         }
         if (!canInstallApk()) {
             pendingUpdateInstall = true;
-            notifyUpdateStatus("permission", 0, "Bật một lần “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi quay lại — app sẽ tự cài và mở lại.");
-            openUnknownSourcesSettings();
+            notifyUpdateStatus("permission", 0, "Bước 1/2: bật “Cho phép cài đặt ứng dụng không rõ nguồn gốc” cho Lời bài hát rồi quay lại. Chỉ cần một lần — bản mới được cài đè, giữ nguyên dữ liệu, kho lời và quyền đã cấp.");
+            askUnknownSourcesPermission(isXiaomiRom());
             return;
         }
         pendingUpdateInstall = false;
+        // Stock Android 12+: request the silent self-update path and let the
+        // system decide. MIUI/HyperOS refuses that quiet path, so ask for the
+        // regular confirmation screen there; updateForcePrompt is the one-time
+        // fallback after an OEM refused a quiet session.
+        boolean usePrompt = Build.VERSION.SDK_INT < 31 || updateForcePrompt || isXiaomiRom();
         try {
             PackageInstaller pi = getPackageManager().getPackageInstaller();
             for (PackageInstaller.SessionInfo si : pi.getMySessions()) {
@@ -846,9 +911,12 @@ public class MainActivity extends Activity {
             params.setSize(f.length());
             params.setInstallReason(PackageManager.INSTALL_REASON_USER);
             if (Build.VERSION.SDK_INT >= 31) {
-                // Ask for Android's silent self-update path (see UPDATE_PACKAGES_WITHOUT_USER_ACTION).
-                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                params.setRequireUserAction(usePrompt
+                        ? PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                        : PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             }
+            updateSilentRequested = Build.VERSION.SDK_INT >= 31 && !usePrompt;
+            updatePromptShown = false;
             int sessionId = pi.createSession(params);
             try {
                 try (PackageInstaller.Session session = pi.openSession(sessionId)) {
@@ -864,7 +932,9 @@ public class MainActivity extends Activity {
                     // Remember the target so the reopened app can show "Đã cập nhật lên ...".
                     String target = updateTargetVersion == null ? "" : updateTargetVersion;
                     getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().putString(PREF_UPDATING_TO, target.isEmpty() ? "new" : target).commit();
-                    notifyUpdateStatus("installing", 100, "Đang cài bản cập nhật… Ứng dụng sẽ tự mở lại khi xong.");
+                    notifyUpdateStatus("installing", 100, usePrompt
+                            ? "Android sẽ hiện màn hình xác nhận — bấm “Cập nhật”/“Cài đặt”. Đây là cập nhật đè: dữ liệu, kho lời và quyền đã cấp được giữ nguyên."
+                            : "Đang cài bản cập nhật… Ứng dụng sẽ tự mở lại khi xong.");
                     session.commit(pending.getIntentSender());
                 }
             } catch (Exception inner) {
@@ -874,6 +944,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             try { getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(PREF_UPDATING_TO).apply(); } catch (Exception ignored) { }
             pendingUpdateInstall = false;
+            updateSilentRequested = false;
             String msg = e.getMessage();
             if (msg == null || msg.trim().isEmpty()) msg = e.getClass().getSimpleName();
             if (msg.length() > 80) msg = msg.substring(0, 80);
@@ -886,8 +957,9 @@ public class MainActivity extends Activity {
         final MainActivity act = sCurrent == null ? null : sCurrent.get();
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             if (act != null) {
+                act.updatePromptShown = true;
                 act.mainHandler.post(() -> act.notifyUpdateStatus("installing", 100,
-                        "Bấm “Cài đặt” trong hộp thoại của Android để hoàn tất bản cập nhật."));
+                        "Bấm “Cập nhật” hoặc “Cài đặt” trong màn hình của Android để hoàn tất — đây là cập nhật đè, dữ liệu và quyền của bạn được giữ nguyên."));
             }
             return;
         }
@@ -900,17 +972,41 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        final String msg = updateFailureMessage(status, message);
         if (act != null) {
             final MainActivity a = act;
-            a.mainHandler.post(() -> {
-                a.pendingUpdateInstall = false;
-                a.updateDownloading = false;
-                try { a.getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(PREF_UPDATING_TO).apply(); } catch (Exception ignored) { }
-                a.notifyUpdateStatus("error", 0, msg);
-                a.toast(msg);
-            });
+            a.mainHandler.post(() -> a.handleUpdateSessionFailure(status, message));
         }
+    }
+
+    /** Session failure/cancel on the main thread: fall back once to Android's confirmation screen. */
+    private void handleUpdateSessionFailure(int status, String detail) {
+        // A quiet session refused before Android ever showed its confirmation
+        // screen (some OEM builds reject USER_ACTION_NOT_REQUIRED): retry once
+        // with the confirmation screen using the verified APK already on disk.
+        boolean retryable = updateSilentRequested && !updatePromptShown && !updateForcePrompt
+                && status != PackageInstaller.STATUS_FAILURE_STORAGE
+                && status != PackageInstaller.STATUS_FAILURE_INVALID
+                && status != PackageInstaller.STATUS_FAILURE_CONFLICT
+                && status != PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+                && status != PackageInstaller.STATUS_FAILURE_TIMEOUT;
+        File f = updateApkFile;
+        if (retryable && f != null && f.isFile()) {
+            updateForcePrompt = true;
+            pendingUpdateInstall = false;
+            updateSilentRequested = false;
+            notifyUpdateStatus("installing", 100, "Android cần bạn xác nhận — đang mở màn hình cập nhật…");
+            mainHandler.postDelayed(() -> {
+                if (updateApkFile != null && updateApkFile.isFile()) commitUpdateSession();
+            }, 450);
+            return;
+        }
+        pendingUpdateInstall = false;
+        updateDownloading = false;
+        updateSilentRequested = false;
+        try { getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(PREF_UPDATING_TO).apply(); } catch (Exception ignored) { }
+        String msg = updateFailureMessage(status, detail);
+        notifyUpdateStatus("error", 0, msg);
+        toast(msg);
     }
 
     private static String updateFailureMessage(int status, String detail) {
@@ -1272,10 +1368,17 @@ public class MainActivity extends Activity {
             overlaySettingsPending = false;
             mainHandler.postDelayed(this::resolvePendingOverlay, 350);
         }
-        if (pendingUpdateInstall && canInstallApk()) {
-            mainHandler.postDelayed(() -> {
-                if (pendingUpdateInstall) commitUpdateSession();
-            }, 350);
+        if (pendingUpdateInstall) {
+            // Coming back from Android's "install unknown apps" page: the
+            // permission can take a moment to propagate, so check twice.
+            mainHandler.postDelayed(this::resumePendingUpdateInstall, 350);
+            mainHandler.postDelayed(this::resumePendingUpdateInstall, 1400);
+        }
+    }
+
+    private void resumePendingUpdateInstall() {
+        if (pendingUpdateInstall && canInstallApk() && updateApkFile != null && updateApkFile.isFile()) {
+            commitUpdateSession();
         }
     }
 
