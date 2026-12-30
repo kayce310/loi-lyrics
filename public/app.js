@@ -466,7 +466,7 @@
       rows.push(s.auddConfigured
         ? { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> đã sẵn sàng — bấm nút micro, đưa máy lại gần loa khoảng 8 giây.' }
         : { icon: '🎙️', html: '<b>Nghe &amp; đoán bài</b> cần token AudD (miễn phí có bản dùng thử). <button type="button" class="link-inline" data-open-settings>Mở cài đặt</button>' });
-      rows.push({ icon: '🔎', html: '<b>Tìm lời nhanh</b> để hát theo — gõ tên bài hoặc ca sĩ, có lời đồng bộ là hát được ngay.' });
+      rows.push({ icon: '🔎', html: '<b>Tìm lời nhanh</b> để hát theo — gõ tên bài, ca sĩ hoặc một cụm trong lời bài hát, có lời đồng bộ là hát được ngay.' });
       const mediaOn = !!s.notificationAccess && s.mediaConnected !== false;
       if (mediaOn) {
         rows.push({ icon: '🎵', html: '<b>Tự nhận bài đang phát</b> đang bật — chỉ đọc app nhạc &amp; trình duyệt (Spotify, YouTube Music…), không đọc tin nhắn hay mạng xã hội.' });
@@ -1179,6 +1179,14 @@
     const params = new URLSearchParams();
     if (t.lyricsId) {
       params.set('id', String(t.lyricsId));
+    } else if (t.neId) {
+      // search result found through the NetEase lyric index (not on LRCLIB)
+      params.set('ne', String(t.neId));
+      params.set('artist', t.artist || '');
+      params.set('title', t.title || '');
+      if (t.album) params.set('album', t.album);
+      if (t.duration) params.set('duration', String(Math.round(t.duration)));
+      if (fresh) params.set('fresh', '1');
     } else {
       params.set('artist', t.artist || '');
       params.set('title', t.title || '');
@@ -1594,6 +1602,7 @@
       duration: track.duration || null,
       art,
       lyricsId: track.lyricsId || null,
+      neId: track.neId || null,
       at: Date.now(),
     };
     const list = [item, ...getRecent().filter((x) =>
@@ -2077,7 +2086,7 @@
     const q = (query || '').trim();
     if (!q) return;
     const seq = ++searchSeq;
-    els.searchResults.innerHTML = '<div class="results-note">Đang tìm…</div>';
+    els.searchResults.innerHTML = '<div class="results-note">Đang tìm bài hát và lời…</div>';
     try {
       const res = await fetch('/api/search?q=' + encodeURIComponent(q));
       const data = await res.json();
@@ -2092,7 +2101,7 @@
   function renderResults(results) {
     els.searchResults.innerHTML = '';
     if (!results.length) {
-      els.searchResults.innerHTML = '<div class="results-note">Không có kết quả. Thử tên khác xem sao.</div>';
+      els.searchResults.innerHTML = '<div class="results-note">Không có kết quả. Thử tên bài, ca sĩ hoặc một cụm trong lời bài hát.</div>';
       return;
     }
     for (const r of results) {
@@ -2109,9 +2118,27 @@
       sub.className = 'result-sub';
       sub.textContent = [r.artist, r.album].filter(Boolean).join(' • ');
       main.append(title, sub);
+      if (r.snippet) {
+        const lyric = document.createElement('div');
+        lyric.className = 'result-lyric';
+        lyric.textContent = `“${r.snippet}”`;
+        lyric.title = r.snippet;
+        main.append(lyric);
+      }
 
       const meta = document.createElement('div');
       meta.className = 'result-meta';
+      if (r.custom) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'kho của bạn';
+        meta.append(badge);
+      } else if (r.snippet) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'khớp lời';
+        meta.append(badge);
+      }
       if (r.synced) {
         const badge = document.createElement('span');
         badge.className = 'badge';
@@ -2139,6 +2166,7 @@
           album: r.album,
           duration: r.duration,
           lyricsId: r.id,
+          neId: r.neId || null,
           source: 'manual',
         })
       );

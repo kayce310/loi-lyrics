@@ -182,8 +182,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk", default=None)
     ap.add_argument("--jdk", default=None)
-    ap.add_argument("--version-name", default=props.get("versionName", "1.8.3"))
-    ap.add_argument("--version-code", default=props.get("versionCode", "10803"))
+    ap.add_argument("--version-name", default=props.get("versionName", "1.9.0"))
+    ap.add_argument("--version-code", default=props.get("versionCode", "10900"))
     args = ap.parse_args()
 
     sdk = find_sdk(args.sdk)
@@ -245,8 +245,8 @@ def main():
     call_bt(bt, "zipalign", ["-f", "-p", "4", str(apk_dex), str(aligned)], quiet=True)
 
     # 6) sign (keystore is generated once and committed so updates install in place)
-    keytool = tool(jdk, "keytool")
     if not KEYSTORE.exists():
+        keytool = tool(jdk, "keytool")
         log("creating release keystore android/loi-release.keystore")
         run([keytool, "-genkeypair", "-keystore", str(KEYSTORE), "-storepass", KS_PASS, "-keypass", KS_PASS,
              "-alias", KS_ALIAS, "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",

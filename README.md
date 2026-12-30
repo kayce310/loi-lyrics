@@ -63,8 +63,9 @@
 - **Video playlist hoặc tổng hợp** (bản Windows) — với video dài không có lời riêng, Lời tìm đúng video (tên + kênh + thời lượng), đọc tracklist có mốc thời gian trong phần mô tả, hiện lời của bài đang phát và tự chuyển khi video sang bài kế tiếp (kể cả khi tua lùi).
 - **Bản live và concert** (bản Windows) — dùng bản live nếu LRCLIB có bản khớp thời lượng; nếu không, lời được hiện ở dạng văn bản kèm cảnh báo và có thể khớp nhịp lại từ câu đang hát.
 - **Tap-to-sync** — bấm thẳng vào câu đang hát để khớp lại lời từ câu đó; độ lệch được lưu riêng cho từng bài (và từng phân đoạn playlist). Nút `−0.5s` / `+0.5s` để tinh chỉnh.
-- **Nguồn lời phụ NetEase** (tuỳ chọn, mặc định tắt, bản Windows) — dùng khi LRCLIB chưa có lời.
-- **Tìm bài thủ công** và **sao chép lời**.
+- **Nguồn lời phụ NetEase** (tuỳ chọn, mặc định tắt, bản Windows) — dùng khi LRCLIB chưa có lời. Chỉ mục lời NetEase cũng được dùng cho ô tìm kiếm ở cả Windows và Android (kể cả khi công tắc tắt); bấm vào kết quả chỉ có trên NetEase sẽ tải lời từ NetEase.
+- **Tìm theo tên bài, ca sĩ hoặc lời bài hát** — ô tìm kiếm nhận cả một cụm trong lời (gõ không dấu vẫn tìm được): ưu tiên **kho lời của bạn**, lời đã từng tra trên máy (Windows: lời đã cache; Android: tối đa 120 bài gần nhất), rồi tới chỉ mục lời của NetEase Cloud Music và mục lục tên bài/ca sĩ của LRCLIB. Kết quả hiện kèm câu lời khớp; bấm vào sẽ mở lời đồng bộ từ LRCLIB (hoặc lời NetEase nếu LRCLIB chưa có bài đó).
+- **Sao chép lời**.
 
 ### Kho lời của bạn
 
@@ -229,7 +230,7 @@ Trên Android, nút **Back** của hệ thống đóng hộp thoại đang mở 
 ## Quyền riêng tư
 
 - **Cục bộ trước tiên** — bản Windows chỉ lắng nghe `127.0.0.1`; bản Android không có máy chủ nào. Không telemetry, không quảng cáo, không tài khoản.
-- **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai (bản Windows); đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó; yêu cầu tới GitHub Releases khi kiểm tra hoặc tải bản cập nhật (không gửi dữ liệu bài hát hay token).
+- **Dữ liệu gửi ra ngoài chỉ khi cần** — tên bài, ca sĩ và thời lượng tới LRCLIB (và NetEase nếu bạn bật ở bản Windows); từ khoá trong ô tìm kiếm tới LRCLIB và tới chỉ mục lời của NetEase Cloud Music (API web không chính thức — kể cả khi công tắc NetEase tắt, chỉ để tìm bài; bấm vào kết quả NetEase sẽ tải lời từ NetEase); tên video, kênh và thời lượng tới YouTube với video từ 10 phút chưa có lời để đọc mô tả công khai (bản Windows); đoạn âm thanh 8 giây tới AudD khi bạn chủ động nhận diện; dữ liệu tới Spotify/Last.fm khi bạn kết nối các dịch vụ đó; yêu cầu tới GitHub Releases khi kiểm tra hoặc tải bản cập nhật (không gửi dữ liệu bài hát hay token).
 - **Dữ liệu trên máy** — bản Windows: lời của bạn trong `data/custom-lyrics.json`, token trong `config.json`, cache lời trong `data/` (bản `.exe` lưu trong `%APPDATA%\Loi`); lựa chọn bản lời lưu trong `localStorage` của trình duyệt. Bản Android: token, kho lời, lịch sử gần đây và lựa chọn bản lời nằm trong bộ nhớ riêng của app trên điện thoại. Token không được gửi đi đâu ngoài chính dịch vụ tương ứng và không được nhúng vào APK.
 - **Riêng tư trên Android** — quyền “Truy cập thông báo” của Android là công tắc chung cho mọi ứng dụng, nhưng Lời bài hát **không đọc nội dung thông báo**: app không lắng nghe thông báo và chỉ đọc media session (tên bài, ca sĩ, ảnh bìa, trạng thái phát) của app nhạc & trình duyệt; tin nhắn và mạng xã hội (Facebook, Zalo, Messenger, TikTok, Telegram, Gmail…) bị bỏ qua trước khi đọc dữ liệu. Micro được ghi trực tiếp bằng `MediaRecorder` của Android và chỉ gửi lên AudD khi bạn bấm nghe & đoán bài.
 - **Âm thanh** — đoạn thu 8 giây chỉ gửi tới AudD để nhận diện và không được lưu lại; file ghi tạm (WAV trên Windows, `.m4a` trên Android) bị xoá ngay sau khi gửi.
@@ -270,7 +271,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tests\qa_live.py
 ```
 
-- **89 unit test offline** (`tests/test_matching.py`, `tests/test_pwa.py`, `tests/test_update.py`): phân tích tiêu đề, tự xác nhận lời, chọn phiên bản lời theo độ tin cậy (độ phủ, khoảng trống, biến thể live/remix, cảnh báo bản thiếu lời), xử lý bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, lớp PWA (manifest, service worker, MIME, bố cục điện thoại), gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản) và tự cập nhật trong app (so sánh phiên bản, xác minh dung lượng/SHA-256 gói tải, quy trình cài đặt Windows/Android, kết nối UI với endpoint cập nhật).
+- **106 unit test offline** (`tests/test_matching.py`, `tests/test_search.py`, `tests/test_pwa.py`, `tests/test_update.py`): phân tích tiêu đề, tự xác nhận lời, chọn phiên bản lời theo độ tin cậy (độ phủ, khoảng trống, biến thể live/remix, cảnh báo bản thiếu lời), xử lý bản live, chọn nguồn ưu tiên, nhận diện trang chỉ gửi tiêu đề chung (NhacCuaTui, TikTok, Facebook…), kho lời cá nhân (kể cả bài mở theo `id`), NetEase, tracklist playlist, PKCE, tìm kiếm theo lời (cắt câu lời khớp, kho lời của bạn, lời đã cache, chỉ mục lời NetEase, gộp/dedupe kết quả, mở lời NetEase theo id, nối UI/Android), lớp PWA (manifest, service worker, MIME, bố cục điện thoại), gói Android (manifest, tệp dự án, hợp đồng `/api/*` của `android.js`, phiên bản) và tự cập nhật trong app (so sánh phiên bản, xác minh dung lượng/SHA-256 gói tải, quy trình cài đặt Windows/Android, kết nối UI với endpoint cập nhật).
 - **Bộ live QA 90 ca** (`tests/qa_live.py` + `tests/corpus.json`): 84 bài hát thuộc 18 ngôn ngữ, 5 ca phải “không khớp” và 1 bài không có dữ liệu, với tiêu đề YouTube, tên kênh và thời lượng như thật. Lần chạy gần nhất: **90/90 đạt**. Bộ 24 ca “metadata thật” kiểu YouTube/Spotify cũng đạt **24/24** trên cả backend Windows lẫn Android. Bộ QA ngẫu nhiên trên dữ liệu YouTube/Spotify thật (3 seed × 40 mẫu mỗi nguồn, `random_qa.py`) không có ca ghép sai bài nào; các ca trượt còn lại là video tổng hợp/karaoke/cover không có lời trên LRCLIB.
 - **CI** — workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) có hai job: `build` (Windows: unit test, dựng `LoiBaiHat.exe`) và `build-android` (Ubuntu + JDK 17 + Android SDK: dựng `LoiBaiHat-android.apk`); khi đẩy tag `v*`, cả hai file được đính kèm vào GitHub Release.
 
@@ -313,7 +314,7 @@ loi/
 
 **Đã có APK dùng ngay** (`LoiBaiHat-android.apk`, Android 7.0+, ~1 MB) trong Releases. Bản Android gồm: nghe & đoán bài quanh bạn bằng micro (AudD) → tên bài + lời đồng bộ; tìm lời nhanh để hát theo; tự hiện lời khi phát nhạc trên Spotify, YouTube Music, trình duyệt…; chọn bản lời theo độ tin cậy với nút **Đổi bản lời**; kho lời của bạn; **Nổi lời** — khung lời nổi cho livestream/quay video; phím tắt ngoài màn hình chính *Tìm lời* / *Hát ngay*.
 
-Chưa có trên Android: Spotify/Last.fm qua Web API, nguồn phụ NetEase, video playlist YouTube nhiều phân đoạn, nghe trực tiếp âm thanh hệ thống. Kiến trúc, quyền, cách dựng APK và ghi chú kiểm thử nằm trong [`docs/ANDROID.md`](docs/ANDROID.md).
+Chưa có trên Android: Spotify/Last.fm qua Web API, nguồn phụ NetEase tự động khi LRCLIB chưa có lời (Android chỉ dùng chỉ mục lời NetEase cho ô tìm kiếm và mở lời từ kết quả NetEase), video playlist YouTube nhiều phân đoạn, nghe trực tiếp âm thanh hệ thống. Kiến trúc, quyền, cách dựng APK và ghi chú kiểm thử nằm trong [`docs/ANDROID.md`](docs/ANDROID.md).
 
 ## Đóng góp
 

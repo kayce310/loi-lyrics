@@ -1223,7 +1223,7 @@
   }
 
   function appVersion() {
-    try { return String((N && N.appVersion) ? N.appVersion() : '1.8.3'); } catch (e) { return '1.8.3'; }
+    try { return String((N && N.appVersion) ? N.appVersion() : '1.9.0'); } catch (e) { return '1.9.0'; }
   }
 
   function makeStatus() {
@@ -1510,6 +1510,7 @@
       const applied = ownMatched(item, shapeLyrics(item, 'LRCLIB') || { found: false });
       const result = attachQuality(applied.result, applied.item || item, null, item);
       memSet(key, result);
+      indexLyricsResult(result);
       return result;
     }
     if (!title) return { found: false, error: 'missing-title' };
@@ -1517,6 +1518,34 @@
     // 1) the listener's own lyrics always win for this track
     const own = customGet(artist, title);
     if (own.entry) return customTrackResult(own.entry, own.key, durationNum);
+
+    // A search result found through the NetEase lyric index (not on LRCLIB):
+    // fetch its NetEase lyric directly by id.
+    const neRaw = String(query.get('ne') || '').trim();
+    if (/^\d+$/.test(neRaw)) {
+      const nck = 'ne:' + neRaw + '|cv' + customVersion();
+      if (!fresh) { const hitNe = memGet(nck); if (hitNe) return hitNe; }
+      let lrc = '';
+      try {
+        const { status, data } = await httpJson('GET', 'https://music.163.com/api/song/lyric?id=' + neRaw + '&lv=1&kv=1&tv=-1', NETEASE_HEADERS);
+        if (status === 200 && data && data.lrc) lrc = cleanNeteaseLrc(String(data.lrc.lyric || ''));
+      } catch (e) { lrc = ''; }
+      let result = { found: false };
+      if (lrc) {
+        const item = {
+          id: null, trackName: title, artistName: artist, albumName: album, duration: durationNum || null,
+          syncedLyrics: lrc, plainLyrics: stripLrc(lrc), source: 'netease', _confidence: 'high',
+        };
+        const shaped = shapeLyrics(item, 'NetEase');
+        if (shaped) {
+          shaped.neId = neRaw;
+          result = attachQuality(shaped, item, null, item);
+        }
+      }
+      memSet(nck, result);
+      indexLyricsResult(result);
+      return result;
+    }
 
     const ck = ['ly-and-3', norm(artist), norm(title), norm(album), Math.round(durationNum), 'p' + preferKey].join('|');
     if (!fresh) { const hit = memGet(ck); if (hit) return hit; }
@@ -1536,6 +1565,7 @@
     const applied = ownMatched(item, shapeLyrics(item, 'LRCLIB') || { found: false });
     const result = attachQuality(applied.result, applied.item || item, pool, item);
     memSet(ck, result);
+    indexLyricsResult(result);
     return result;
   }
 
@@ -1598,22 +1628,360 @@
     });
   }
 
-  async function handleSearch(query) {
-    const q = String(query.get('q') || '').trim();
-    if (!q) return { results: [] };
-    const { status, data } = await httpJson('GET', 'https://lrclib.net/api/search?' + new URLSearchParams({ q }).toString(), LRCLIB_HEADERS);
-    const items = status === 200 && Array.isArray(data) ? data.slice(0, 15) : [];
-    return {
-      results: items.map((i) => ({
-        id: i.id,
-        track: i.trackName || '',
-        artist: i.artistName || '',
-        album: i.albumName || '',
-        duration: i.duration,
-        synced: !!i.syncedLyrics,
-        instrumental: !!i.instrumental,
-      })),
+  /* ------------------------------------------- search: titles AND lyrics */
+
+  const LYRICS_INDEX_KEY = 'loi.android.lyricsIndex';
+  const LYRICS_INDEX_MAX = 120;
+  const NETEASE_HEADERS = {
+    'Referer': 'https://music.163.com/',
+    'Accept': 'application/json, text/plain, */*',
+    'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  };
+  const NETEASE_CREDIT_RE = /^(?:作词|作曲|编曲|制作人|監製|监制|混音|母带|母帶|录音|錄音|和声|和聲|配唱|出品|发行|發行|统筹|企划|策划|原唱|演唱|词|曲|lyrics?\s*by|lyricist|composed?\s*by|composer|arrangers?|arranged\s*by|produced?\s*by|producers?|written\s*by|mixed?\s*by|mix(?:ing)?|master(?:ed|ing)?\s*by|recording|recorded\s*(?:at|by)|vocals?|background|publisher|publishing|label|studio|op|sp|isrc)\s*[:：]/i;
+  const NETEASE_INSTRUMENTAL_RE = /纯音乐|請欣賞|请欣赏|没有填词的纯音乐|此歌曲为没有填词/;
+
+  function cleanNeteaseLrc(lrc) {
+    const kept = [];
+    let stamps = 0;
+    for (const raw of String(lrc || '').replace(/\r\n/g, '\n').split('\n')) {
+      const line = raw.trim();
+      if (!line) continue;
+      const m = /^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$/.exec(line);
+      if (!m) continue;
+      const text = m[2].trim();
+      if (!text) continue;
+      if (NETEASE_INSTRUMENTAL_RE.test(text)) return '';
+      if (NETEASE_CREDIT_RE.test(text)) continue;
+      stamps++;
+      kept.push(line);
+    }
+    return stamps ? kept.join('\n') : '';
+  }
+
+  function cleanLyricLines(text) {
+    const out = [];
+    for (const raw of String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')) {
+      const line = raw.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').trim().replace(/\s+/g, ' ');
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  function trimSnippet(line, maxLen) {
+    const lim = maxLen || 140;
+    const s = String(line || '').trim();
+    return s.length <= lim ? s : (s.slice(0, lim - 1).trim() + '…');
+  }
+
+  // Mirrors lyric_match_snippet() in server.py: score 3 = exact phrase on a
+  // line, 2 = most query words on a line (>= 70%), 0 = no match.
+  function lyricMatchSnippet(text, q, maxLen) {
+    const qn = norm(q);
+    const qtoks = qn.split(' ').filter(Boolean);
+    if (!qn || !text) return { score: 0, snippet: '' };
+    let bestRatio = 0;
+    let bestLine = '';
+    for (const ln of cleanLyricLines(text)) {
+      const lnn = norm(ln);
+      if (!lnn) continue;
+      if (qn.length >= 3 && lnn.indexOf(qn) !== -1) return { score: 3, snippet: trimSnippet(ln, maxLen) };
+      if (qtoks.length === 1) {
+        if (lnn.indexOf(qtoks[0]) !== -1 && !bestLine) { bestRatio = 2; bestLine = ln; }
+        continue;
+      }
+      const lt = new Set(lnn.split(' ').filter(Boolean));
+      let shared = 0;
+      for (const t of qtoks) if (lt.has(t)) shared++;
+      if (shared < Math.min(2, qtoks.length)) continue;
+      const ratio = shared / qtoks.length;
+      if (ratio >= 0.7 && ratio > bestRatio) { bestRatio = ratio; bestLine = ln; }
+    }
+    return bestLine ? { score: 2, snippet: trimSnippet(bestLine, maxLen) } : { score: 0, snippet: '' };
+  }
+
+  function searchCustomLyrics(q, limit) {
+    const qn = norm(q);
+    if (!qn) return [];
+    const store = loadCustom();
+    const found = [];
+    for (const key of Object.keys(store)) {
+      const entry = store[key];
+      if (!entry || typeof entry !== 'object' || !String(entry.text || '').trim()) continue;
+      const title = String(entry.title || '');
+      const artist = String(entry.artist || '');
+      const tn = norm(title);
+      const an = norm(artist);
+      const parts = customLyricsParts(entry.text);
+      const m = lyricMatchSnippet(parts.plain || entry.text, q);
+      let rank = 0;
+      if (qn === tn) rank = 5;
+      else if (tn && tn.indexOf(qn) !== -1) rank = 4;
+      else if (an && an.indexOf(qn) !== -1) rank = 3;
+      else if (m.score) rank = 1 + m.score / 10;
+      else continue;
+      found.push({
+        rank,
+        r: {
+          id: null, custom: true, customKey: key, track: title, artist, album: '', duration: null,
+          synced: lrcLastTime(entry.text) > 0, instrumental: false,
+          snippet: m.snippet, matched: !!m.score, lyricMatch: !!m.score, source: 'custom',
+        },
+      });
+    }
+    found.sort((a, b) => b.rank - a.rank || String(a.r.track).toLowerCase().localeCompare(String(b.r.track).toLowerCase()));
+    return found.slice(0, limit || 5).map((x) => x.r);
+  }
+
+  function lyricsIndexLoad() {
+    const list = lsGet(LYRICS_INDEX_KEY, []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  // Keeps plain lyrics of recently fetched songs on the device so the search
+  // box can find them by lyric text later (even offline).
+  function indexLyricsResult(result) {
+    try {
+      if (!result || !result.found || result.custom) return;
+      const id = result.id != null ? String(result.id) : '';
+      const ne = result.neId ? String(result.neId) : '';
+      if (!id && !ne) return;
+      const plain = String(result.plain || '').slice(0, 6000);
+      if (!plain) return;
+      const entry = {
+        id, ne,
+        track: String(result.track || ''),
+        artist: String(result.artist || ''),
+        album: String(result.album || ''),
+        duration: Number(result.duration) || 0,
+        synced: !!result.synced,
+        instrumental: !!result.instrumental,
+        plain,
+        at: Date.now(),
+      };
+      let list = lyricsIndexLoad().filter((x) => x && !(String(x.id || '') === id && String(x.ne || '') === ne && x.track === entry.track));
+      list.unshift(entry);
+      if (list.length > LYRICS_INDEX_MAX) list = list.slice(0, LYRICS_INDEX_MAX);
+      lsSet(LYRICS_INDEX_KEY, list);
+    } catch (e) { /* ignore */ }
+  }
+
+  function searchCachedLyrics(q, limit) {
+    const qn = norm(q);
+    if (!qn) return [];
+    const found = [];
+    for (const e of lyricsIndexLoad()) {
+      if (!e || typeof e !== 'object' || !e.plain) continue;
+      if (!(e.id || e.ne)) continue;
+      const nt = norm(e.plain);
+      if (nt.indexOf(qn) === -1) continue;
+      const m = lyricMatchSnippet(e.plain, q);
+      if (!m.score) continue;
+      found.push({
+        at: Number(e.at) || 0,
+        score: m.score,
+        r: {
+          id: e.id || null,
+          neId: e.ne || undefined,
+          track: e.track || '',
+          artist: e.artist || '',
+          album: e.album || '',
+          duration: Number(e.duration) || null,
+          synced: !!e.synced,
+          instrumental: !!e.instrumental,
+          snippet: m.snippet,
+          matched: true,
+          lyricMatch: true,
+          source: 'cache',
+        },
+      });
+    }
+    found.sort((a, b) => b.score - a.score || b.at - a.at);
+    return found.slice(0, limit || 5).map((x) => x.r);
+  }
+
+  function neteaseHighlightSnippet(lines, q) {
+    const cleaned = [];
+    for (const raw of (Array.isArray(lines) ? lines : [])) {
+      const s = String(raw || '').replace(/<\/?b>/g, '').replace(/\r/g, ' ').replace(/\s+/g, ' ').trim();
+      if (s) cleaned.push(s);
+    }
+    if (!cleaned.length) return { score: 0, snippet: '' };
+    const qn = norm(q);
+    const qtoks = qn.split(' ').filter(Boolean);
+    if (!qn) return { score: 0, snippet: '' };
+    const joined = norm(cleaned.slice(0, 3).join(' '));
+    if (qtoks.length <= 1) {
+      if (qn.length >= 3 && joined.indexOf(qn) !== -1) return { score: 3, snippet: trimSnippet(cleaned[0]) };
+      return { score: 0, snippet: '' };
+    }
+    const lt = new Set(joined.split(' ').filter(Boolean));
+    let shared = 0;
+    for (const t of qtoks) if (lt.has(t)) shared++;
+    const ratio = shared / qtoks.length;
+    if (shared >= Math.min(2, qtoks.length) && ratio >= 0.7) {
+      return { score: ratio >= 0.999 ? 3 : 2, snippet: trimSnippet(cleaned[0]) };
+    }
+    return { score: 0, snippet: '' };
+  }
+
+  // NetEase Cloud Music lyric index (search type 1006; public, unofficial).
+  async function neteaseLyricSearchJS(q, limit) {
+    const lim = limit || 8;
+    const hits = [];
+    const seenIds = new Set();
+    const push = (sid, name, artist, album, dur, m) => {
+      if (!sid || !name || !m.score || !m.snippet || seenIds.has(sid)) return;
+      seenIds.add(sid);
+      hits.push({ id: sid, track: name, artist, album, duration: dur || null, snippet: m.snippet, score: m.score });
     };
+    let songs = null;
+    try {
+      const body = 's=' + encodeURIComponent(q) + '&type=1006&limit=' + lim + '&offset=0&total=true';
+      const r = await httpJson('POST', 'https://music.163.com/api/cloudsearch/pc',
+        Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, NETEASE_HEADERS), body);
+      if (r.status === 200 && r.data && r.data.result && Array.isArray(r.data.result.songs)) songs = r.data.result.songs;
+    } catch (e) { songs = null; }
+    if (Array.isArray(songs)) {
+      for (const s of songs) {
+        if (!s || typeof s !== 'object') continue;
+        const sid = String(s.id || '');
+        const name = String(s.name || '').trim();
+        const artist = (Array.isArray(s.ar) ? s.ar : []).map((a) => (a && a.name) || '').filter(Boolean).join(', ');
+        const album = (s.al && s.al.name) || '';
+        const dur = Number(s.dt || 0) / 1000;
+        push(sid, name, artist, album, dur, neteaseHighlightSnippet(s.lyrics, q));
+      }
+      hits.sort((a, b) => b.score - a.score);
+      return hits.slice(0, lim);
+    }
+    try {
+      const url = 'https://music.163.com/api/search/get?s=' + encodeURIComponent(q) + '&type=1006&limit=' + lim + '&offset=0';
+      const r2 = await httpJson('GET', url, NETEASE_HEADERS);
+      const songs2 = r2.status === 200 && r2.data && r2.data.result && Array.isArray(r2.data.result.songs) ? r2.data.result.songs : [];
+      for (const s of songs2) {
+        if (!s || typeof s !== 'object') continue;
+        const sid = String(s.id || '');
+        const name = String(s.name || '').trim();
+        const artist = (Array.isArray(s.artists) ? s.artists : []).map((a) => (a && a.name) || '').filter(Boolean).join(', ');
+        const album = (s.album && s.album.name) || '';
+        const dur = Number(s.duration || 0) / 1000;
+        const txt = s.lyrics && typeof s.lyrics === 'object' ? String(s.lyrics.txt || '') : '';
+        push(sid, name, artist, album, dur, lyricMatchSnippet(txt, q));
+      }
+      hits.sort((a, b) => b.score - a.score);
+      return hits.slice(0, lim);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  const lyricHitMem = new Map();
+
+  async function resolveLyricHitJS(hit) {
+    const artist = hit.artist || '';
+    const title = hit.track || '';
+    const dur = Number(hit.duration) || 0;
+    const hkey = norm(title) + '\u0000' + norm(artist);
+    let meta = lyricHitMem.get(hkey);
+    if (!meta) {
+      let ranked = [];
+      try {
+        const pa = primaryArtist(artist) || artist;
+        const res = title ? await lrclibSearchParams({ track_name: title, artist_name: pa }) : [];
+        if (res && res.length) ranked = rankCandidates(res, artist, title, dur, hit.album || '');
+      } catch (e) { ranked = []; }
+      if (ranked && ranked.length) {
+        const top = ranked[0];
+        meta = {
+          id: top.id != null ? top.id : null,
+          track: top.trackName || title,
+          artist: top.artistName || artist,
+          album: top.albumName || hit.album || '',
+          duration: top.duration || hit.duration || null,
+          synced: !!top.syncedLyrics,
+          instrumental: !!top.instrumental,
+          matched: true, lyricMatch: true, source: 'lyrics',
+        };
+      } else {
+        meta = {
+          id: null, neId: hit.id, track: title, artist, album: hit.album || '',
+          duration: hit.duration || null, synced: true, instrumental: false,
+          matched: true, lyricMatch: true, source: 'netease',
+        };
+      }
+      if (lyricHitMem.size > 200) lyricHitMem.clear();
+      lyricHitMem.set(hkey, meta);
+    }
+    return Object.assign({}, meta, { snippet: hit.snippet || '' });
+  }
+
+  async function searchLyricsOnlineJS(q, limit) {
+    const hits = await neteaseLyricSearchJS(q, Math.max(limit || 8, 10));
+    if (!hits.length) return [];
+    const unique = [];
+    const seen = new Set();
+    const cap = Math.min(limit || 8, 6);
+    for (const h of hits) {
+      const k = norm(h.track) + '\u0000' + norm(h.artist);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      unique.push(h);
+      if (unique.length >= cap) break;
+    }
+    return (await Promise.all(unique.map((h) => resolveLyricHitJS(h)))).filter(Boolean);
+  }
+
+  const searchMem = new Map();
+
+  async function handleSearch(query) {
+    const q = String(query.get('q') || '').trim().slice(0, 160);
+    if (!q) return { results: [] };
+    const qn = norm(q);
+    const ck = qn + '|cv' + customVersion();
+    const cachedSearch = searchMem.get(ck);
+    if (cachedSearch && Date.now() - cachedSearch.at < 5 * 60 * 1000) return { results: cachedSearch.results };
+    const [lrRes, online] = await Promise.all([
+      httpJson('GET', 'https://lrclib.net/api/search?' + new URLSearchParams({ q }).toString(), LRCLIB_HEADERS).catch(() => ({ status: 0, data: null })),
+      searchLyricsOnlineJS(q, 8).catch(() => []),
+    ]);
+    const items = lrRes && lrRes.status === 200 && Array.isArray(lrRes.data) ? lrRes.data.slice(0, 12) : [];
+    const customResults = searchCustomLyrics(q, 5);
+    const cachedLyrics = searchCachedLyrics(q, 5);
+    const results = [];
+    const byId = new Map();
+    const bySong = new Map();
+    const byNe = new Set();
+    const skey = (track, artist) => norm(track) + '\u0000' + norm(artist);
+    const attach = (existing, r) => {
+      if (!existing.snippet && r.snippet) { existing.snippet = r.snippet; existing.matched = true; existing.lyricMatch = true; }
+      if (r.synced && !existing.synced && !existing.custom) existing.synced = true;
+      if (r.duration && !existing.duration) existing.duration = r.duration;
+    };
+    const add = (r) => {
+      const rid = r.id != null ? String(r.id) : '';
+      const sk = skey(r.track, r.artist);
+      if (rid && byId.has(rid)) { attach(byId.get(rid), r); return; }
+      if (norm(r.track) && bySong.has(sk)) { attach(bySong.get(sk), r); return; }
+      if (r.neId && byNe.has(String(r.neId))) return;
+      results.push(r);
+      if (rid) byId.set(rid, r);
+      if (norm(r.track)) bySong.set(sk, r);
+      if (r.neId) byNe.add(String(r.neId));
+    };
+    customResults.forEach(add);
+    items.forEach((i) => {
+      if (!i || i.id == null) return;
+      add({
+        id: i.id, track: i.trackName || '', artist: i.artistName || '', album: i.albumName || '',
+        duration: i.duration, synced: !!i.syncedLyrics, instrumental: !!i.instrumental, source: 'lrclib',
+      });
+    });
+    cachedLyrics.forEach(add);
+    online.forEach(add);
+    const out = results.slice(0, 18);
+    if (searchMem.size > 32) searchMem.clear();
+    searchMem.set(ck, { at: Date.now(), results: out });
+    return { results: out };
   }
 
   function handleCustomGet(query) {

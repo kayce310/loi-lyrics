@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -52,7 +53,7 @@ CONFIG_PATH = APP_HOME / "config.json"
 PS_SCRIPT = RES_ROOT / "scripts" / "now-playing.ps1"
 RECORD_SCRIPT = RES_ROOT / "scripts" / "record-loopback.ps1"
 USER_AGENT = "loi/1.0 (local now-playing lyrics app)"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.9.0"
 
 HOST = os.environ.get("HOST") or "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT") or 4783)
@@ -2756,6 +2757,41 @@ def handle_lyrics(query):
     if ckey:
         return custom_track_result(centry, ckey, duration_num)
 
+    # A search result found through the NetEase lyric index (not on LRCLIB):
+    # fetch its NetEase lyric directly by id.
+    ne_id = (query.get("ne") or "").strip()
+    if ne_id and ne_id.isdigit():
+        ne_key = "ne:" + ne_id + "|cv" + custom_version()
+        if not fresh:
+            hit_ne = cache_get(ne_key)
+            if hit_ne is not None:
+                return hit_ne
+        lrc = netease_lyric(ne_id)
+        ne_result = {"found": False}
+        if lrc:
+            ne_item = {
+                "id": ne_id,
+                "trackName": title,
+                "artistName": artist,
+                "albumName": album,
+                "duration": duration_num or None,
+                "syncedLyrics": lrc,
+                "plainLyrics": strip_lrc(lrc),
+                "source": "netease",
+                "_confidence": "high",
+            }
+            shaped_ne = shape_lyrics(ne_item, provider="NetEase")
+            if shaped_ne:
+                shaped_ne["neId"] = ne_id
+                q_ne = lyric_quality(ne_item)
+                shaped_ne["quality"] = public_quality(q_ne)
+                if is_low_trust_quality(q_ne):
+                    shaped_ne["lowQuality"] = True
+                shaped_ne.update(live_metadata(False, False, ne_item.get("duration") or 0, duration_num))
+                ne_result = shaped_ne
+        cache_set(ne_key, ne_result)
+        return ne_result
+
     ne_flag = "ne" if load_config()["netease"]["enabled"] else "-"
     prefer_id = (query.get("prefer") or "").strip()
     prefer_key = prefer_id if prefer_id.isdigit() else ""
@@ -3000,25 +3036,446 @@ def live_metadata(live_playing, live_version, item_dur, video_dur):
     }
 
 
+# ---- Search box: song titles, artists AND lyric phrases --------------------
+# The search box accepts a song/artist name or a phrase from the lyrics. Result
+# sources, merged & de-duplicated:
+#   1. the listener's own lyrics library (title, artist and lyric text)
+#   2. LRCLIB's title/artist index
+#   3. songs whose lyrics were already fetched on this device (local cache)
+#   4. NetEase's lyric index (search type 1006; public but unofficial endpoint):
+#      each hit is resolved to a verified LRCLIB entry when possible, otherwise
+#      it is returned with its NetEase id so tapping it loads that lyric.
+
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+SEARCH_CACHE_TTL = 300
+
+
+def _trim_snippet(line, max_len=140):
+    line = re.sub(r"\s+", " ", str(line or "")).strip()
+    if len(line) <= max_len:
+        return line
+    return line[:max_len - 1].rstrip() + "…"
+
+
+def _clean_lyric_lines(text):
+    out = []
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = re.sub(r"^\s*(?:\[[^\]]*\]\s*)+", "", raw).strip()
+        line = re.sub(r"\s+", " ", line)
+        if line:
+            out.append(line)
+    return out
+
+
+def lyric_match_snippet(text, q, max_len=140):
+    """Return (score, snippet) for a query against lyric text.
+
+    score 3 = exact (normalized) phrase on one line, 2 = most query words on a
+    line (>= 70%), 0 = no match. Diacritics/case/punctuation are ignored.
+    """
+    qn = norm(q)
+    qtoks = qn.split()
+    if not qn or not text:
+        return 0, ""
+    lines = _clean_lyric_lines(text)
+    if not lines:
+        return 0, ""
+    best_ratio, best_line = 0.0, ""
+    for ln in lines:
+        lnn = norm(ln)
+        if not lnn:
+            continue
+        if len(qn) >= 3 and qn in lnn:
+            return 3, _trim_snippet(ln, max_len)
+        if len(qtoks) == 1:
+            if qtoks[0] in lnn and not best_line:
+                best_ratio, best_line = 2.0, ln
+            continue
+        lt = set(lnn.split())
+        shared = sum(1 for t in qtoks if t in lt)
+        if shared < min(2, len(qtoks)):
+            continue
+        ratio = shared / len(qtoks)
+        if ratio >= 0.7 and ratio > best_ratio:
+            best_ratio, best_line = ratio, ln
+    if best_line:
+        return 2, _trim_snippet(best_line, max_len)
+    return 0, ""
+
+
+def search_custom_lyrics(q, limit=5):
+    """Match the listener's own lyrics library by title, artist or lyric text."""
+    qn = norm(q)
+    if not qn:
+        return []
+    found = []
+    for key, entry in list(load_custom_store().items()):
+        if not isinstance(entry, dict) or not str(entry.get("text") or "").strip():
+            continue
+        title = str(entry.get("title") or "")
+        artist = str(entry.get("artist") or "")
+        tn, an = norm(title), norm(artist)
+        text = str(entry.get("text") or "")
+        _, plain = custom_lyrics_parts(text)
+        score, snippet = lyric_match_snippet(plain or text, q)
+        if qn == tn:
+            rank = 5.0
+        elif tn and qn in tn:
+            rank = 4.0
+        elif an and qn in an:
+            rank = 3.0
+        elif score:
+            rank = 1.0 + score / 10.0
+        else:
+            continue
+        found.append((rank, {
+            "id": None,
+            "custom": True,
+            "customKey": key,
+            "track": title,
+            "artist": artist,
+            "album": "",
+            "duration": None,
+            "synced": lrc_last_time(text) > 0,
+            "instrumental": False,
+            "snippet": snippet,
+            "matched": bool(score),
+            "lyricMatch": bool(score),
+            "source": "custom",
+        }))
+    found.sort(key=lambda x: (-x[0], (x[1].get("track") or "").lower()))
+    return [r for _, r in found[:limit]]
+
+
+_cached_lyrics_norm = {}
+_cached_lyrics_norm_lock = threading.Lock()
+
+
+def _cached_plain_norm(tid, text):
+    key = (str(tid), len(text))
+    with _cached_lyrics_norm_lock:
+        hit = _cached_lyrics_norm.get(key)
+        if hit is not None and hit[0] == text:
+            return hit[1]
+    nt = norm(text)
+    with _cached_lyrics_norm_lock:
+        if len(_cached_lyrics_norm) > 1500:
+            _cached_lyrics_norm.clear()
+        _cached_lyrics_norm[key] = (text, nt)
+    return nt
+
+
+def search_cached_lyrics(q, limit=5):
+    """Lyric text search over lyrics already looked up on this device."""
+    qn = norm(q)
+    if not qn:
+        return []
+    with _lyrics_lock:
+        entries = list(_lyrics_mem.items()) + list(disk_cache().items())
+    found = []
+    seen = set()
+    for key, entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        val = entry.get("value")
+        if not isinstance(val, dict) or not val.get("found") or val.get("custom"):
+            continue
+        tid = val.get("id")
+        if tid is None or str(tid) in seen:
+            continue
+        text = val.get("plain") or strip_lrc(val.get("synced")) or ""
+        if not text:
+            continue
+        if qn not in _cached_plain_norm(tid, text):
+            continue
+        score, snippet = lyric_match_snippet(text, q)
+        if not score:
+            continue
+        seen.add(str(tid))
+        found.append((score, entry.get("at") or 0, {
+            "id": tid,
+            "track": val.get("track") or "",
+            "artist": val.get("artist") or "",
+            "album": val.get("album") or "",
+            "duration": val.get("duration"),
+            "synced": bool(val.get("synced")),
+            "instrumental": bool(val.get("instrumental")),
+            "snippet": snippet,
+            "matched": True,
+            "lyricMatch": True,
+            "source": "cache",
+        }))
+    found.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [r for _, _, r in found[:limit]]
+
+
+def _netease_highlight_snippet(lines, q):
+    """Validate NetEase's highlighted lyric lines against the query."""
+    cleaned = []
+    for raw in (lines or []):
+        s = str(raw or "").replace("\r", " ").replace("</b>", "").replace("<b>", "")
+        s = re.sub(r"\s+", " ", s).strip()
+        if s:
+            cleaned.append(s)
+    if not cleaned:
+        return 0, ""
+    qn = norm(q)
+    qtoks = qn.split()
+    if not qn:
+        return 0, ""
+    joined = norm(" ".join(cleaned[:3]))
+    if len(qtoks) <= 1:
+        if len(qn) >= 3 and qn in joined:
+            return 3, _trim_snippet(cleaned[0])
+        return 0, ""
+    lt = set(joined.split())
+    shared = sum(1 for t in qtoks if t in lt)
+    ratio = shared / len(qtoks)
+    if shared >= min(2, len(qtoks)) and ratio >= 0.7:
+        return (3 if ratio >= 0.999 else 2), _trim_snippet(cleaned[0])
+    return 0, ""
+
+
+def netease_lyric_search(q, limit=8):
+    """Hit list from NetEase's lyric index (search type 1006)."""
+    hits = []
+    seen = set()
+
+    def push(sid, name, artist, album, dur, score, snippet):
+        if not sid or not name or not score or not snippet or sid in seen:
+            return
+        seen.add(sid)
+        hits.append({
+            "id": sid, "track": name, "artist": artist, "album": album,
+            "duration": dur or None, "snippet": snippet, "score": score,
+        })
+
+    body = urllib.parse.urlencode({
+        "s": q, "type": "1006", "limit": str(limit), "offset": "0", "total": "true",
+    }).encode("utf-8")
+    status, data = http_json(
+        "https://music.163.com/api/cloudsearch/pc",
+        method="POST",
+        headers={**NETEASE_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+        body=body,
+        timeout=8,
+    )
+    songs = ((data or {}).get("result") or {}).get("songs") if isinstance(data, dict) and status == 200 else None
+    if isinstance(songs, list):
+        for s in songs:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("id") or "")
+            name = str(s.get("name") or "").strip()
+            artists = ", ".join(
+                str(a.get("name") or "") for a in (s.get("ar") or [])
+                if isinstance(a, dict) and a.get("name")
+            )
+            album = ((s.get("al") or {}).get("name")) or ""
+            dur = float(s.get("dt") or 0) / 1000.0
+            score, snippet = _netease_highlight_snippet(s.get("lyrics") or [], q)
+            push(sid, name, artists, album, dur, score, snippet)
+        return hits[:limit]
+    # Fallback: older endpoint also accepts type=1006 and returns lyrics.txt.
+    url = "https://music.163.com/api/search/get?" + urllib.parse.urlencode({
+        "s": q, "type": 1006, "limit": limit, "offset": 0,
+    })
+    status, data = http_json(url, headers=NETEASE_HEADERS, timeout=8)
+    songs = ((data or {}).get("result") or {}).get("songs") if isinstance(data, dict) and status == 200 else None
+    if not isinstance(songs, list):
+        return []
+    for s in songs:
+        if not isinstance(s, dict):
+            continue
+        sid = str(s.get("id") or "")
+        name = str(s.get("name") or "").strip()
+        artists = ", ".join(
+            str(a.get("name") or "") for a in (s.get("artists") or [])
+            if isinstance(a, dict) and a.get("name")
+        )
+        album = ((s.get("album") or {}).get("name")) or ""
+        dur = float(s.get("duration") or 0) / 1000.0
+        lyr = s.get("lyrics")
+        text = lyr.get("txt") if isinstance(lyr, dict) else ""
+        score, snippet = lyric_match_snippet(text or "", q)
+        push(sid, name, artists, album, dur, score, snippet)
+    return hits[:limit]
+
+
+_LYRIC_HIT_CACHE = {}
+
+
+def _resolve_lyric_hit(hit):
+    """Prefer a verified LRCLIB entry for a NetEase lyric hit; otherwise keep its NetEase id."""
+    artist = hit.get("artist") or ""
+    title = hit.get("track") or ""
+    dur = hit.get("duration") or 0
+    hkey = (norm(title), norm(artist))
+    with _SEARCH_CACHE_LOCK:
+        cached = _LYRIC_HIT_CACHE.get(hkey)
+    if cached is not None:
+        out = dict(cached)
+        out["snippet"] = hit.get("snippet") or ""
+        return out
+    ranked = []
+    try:
+        pa = primary_artist(artist) or artist
+        res = lrclib_search_params({"track_name": title, "artist_name": pa}) if title else []
+        if res:
+            ranked = rank_candidates(res, artist, title, dur, hit.get("album") or "")
+    except Exception:
+        ranked = []
+    if ranked:
+        top = ranked[0]
+        meta = {
+            "id": top.get("id"),
+            "track": top.get("trackName") or title,
+            "artist": top.get("artistName") or artist,
+            "album": top.get("albumName") or hit.get("album") or "",
+            "duration": top.get("duration") or hit.get("duration"),
+            "synced": bool(top.get("syncedLyrics")),
+            "instrumental": bool(top.get("instrumental")),
+            "snippet": "",
+            "matched": True,
+            "lyricMatch": True,
+            "source": "lyrics",
+        }
+    else:
+        meta = {
+            "id": None,
+            "neId": hit.get("id"),
+            "track": title,
+            "artist": artist,
+            "album": hit.get("album") or "",
+            "duration": hit.get("duration"),
+            "synced": True,
+            "instrumental": False,
+            "snippet": "",
+            "matched": True,
+            "lyricMatch": True,
+            "source": "netease",
+        }
+    with _SEARCH_CACHE_LOCK:
+        if len(_LYRIC_HIT_CACHE) > 400:
+            _LYRIC_HIT_CACHE.clear()
+        _LYRIC_HIT_CACHE[hkey] = meta
+    out = dict(meta)
+    out["snippet"] = hit.get("snippet") or ""
+    return out
+
+
+def search_lyrics_online(q, limit=8):
+    """NetEase lyric hits, each resolved to LRCLIB when a verified entry exists."""
+    hits = netease_lyric_search(q, limit=max(limit, 10))
+    if not hits:
+        return []
+    hits.sort(key=lambda h: (-h.get("score", 0),))
+    unique = []
+    seen = set()
+    cap = min(limit, 6)
+    for h in hits:
+        k = (norm(h.get("track")), norm(h.get("artist")))
+        if k in seen:
+            continue
+        seen.add(k)
+        unique.append(h)
+        if len(unique) >= cap:
+            break
+    if len(unique) == 1:
+        return [_resolve_lyric_hit(unique[0])]
+    with ThreadPoolExecutor(max_workers=min(3, len(unique))) as ex:
+        return list(ex.map(_resolve_lyric_hit, unique))
+
+
 def handle_search(query):
-    q = (query.get("q") or "").strip()
+    q = (query.get("q") or "").strip()[:160]
     if not q:
         return {"results": []}
-    items = lrclib_search(q)[:15]
-    return {
-        "results": [
-            {
-                "id": i.get("id"),
-                "track": i.get("trackName") or "",
-                "artist": i.get("artistName") or "",
-                "album": i.get("albumName") or "",
-                "duration": i.get("duration"),
-                "synced": bool(i.get("syncedLyrics")),
-                "instrumental": bool(i.get("instrumental")),
-            }
-            for i in items
-        ]
-    }
+    qn = norm(q)
+    cache_key = qn + "|cv" + custom_version()
+    now = time.time()
+    with _SEARCH_CACHE_LOCK:
+        hit_cache = _SEARCH_CACHE.get(cache_key)
+        if hit_cache and now - hit_cache[0] < SEARCH_CACHE_TTL:
+            return {"results": hit_cache[1]}
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fut_lr = ex.submit(lambda: lrclib_search(q)[:12])
+        fut_ly = ex.submit(lambda: search_lyrics_online(q, limit=8))
+        try:
+            lr_items = fut_lr.result(timeout=20) or []
+        except Exception:
+            lr_items = []
+        try:
+            lyric_results = fut_ly.result(timeout=20) or []
+        except Exception:
+            lyric_results = []
+    custom_results = search_custom_lyrics(q, limit=5)
+    cached_results = search_cached_lyrics(q, limit=5)
+
+    results = []
+    by_id = {}
+    by_song = {}
+    by_ne = set()
+
+    def skey(track, artist):
+        return (norm(track), norm(artist))
+
+    def attach(existing, r):
+        if not existing.get("snippet") and r.get("snippet"):
+            existing["snippet"] = r["snippet"]
+            existing["matched"] = True
+            existing["lyricMatch"] = True
+        if r.get("synced") and not existing.get("synced") and not existing.get("custom"):
+            existing["synced"] = True
+        if r.get("duration") and not existing.get("duration"):
+            existing["duration"] = r["duration"]
+
+    def add(r):
+        rid = r.get("id")
+        rid_key = str(rid) if rid is not None else ""
+        sk = skey(r.get("track"), r.get("artist"))
+        if rid_key and rid_key in by_id:
+            attach(by_id[rid_key], r)
+            return
+        if sk[0] and sk in by_song:
+            attach(by_song[sk], r)
+            return
+        if r.get("neId") and str(r["neId"]) in by_ne:
+            return
+        results.append(r)
+        if rid_key:
+            by_id[rid_key] = r
+        if sk[0]:
+            by_song[sk] = r
+        if r.get("neId"):
+            by_ne.add(str(r["neId"]))
+
+    for r in custom_results:
+        add(r)
+    for i in lr_items:
+        if not isinstance(i, dict) or i.get("id") is None:
+            continue
+        add({
+            "id": i.get("id"),
+            "track": i.get("trackName") or "",
+            "artist": i.get("artistName") or "",
+            "album": i.get("albumName") or "",
+            "duration": i.get("duration"),
+            "synced": bool(i.get("syncedLyrics")),
+            "instrumental": bool(i.get("instrumental")),
+            "source": "lrclib",
+        })
+    for r in cached_results:
+        add(r)
+    for r in lyric_results:
+        add(r)
+    results = results[:18]
+    with _SEARCH_CACHE_LOCK:
+        if len(_SEARCH_CACHE) > 64:
+            _SEARCH_CACHE.clear()
+        _SEARCH_CACHE[cache_key] = (now, results)
+    return {"results": results}
 
 
 # --------------------------------------------------------------------------
